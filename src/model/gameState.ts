@@ -198,7 +198,6 @@ export class GameState extends _GameState {
                 const hg: Houseguest = new Houseguest({
                     ...profile,
                     id: i,
-                    traits: computeTraits(profile).map(v => Math.max(-1, Math.min(1, v + (Math.random() * 2 - 1) * 0.15))),
                 });
                 this.nonEvictedHouseguests.add(i);
                 this.houseguestCache[i] = hg;
