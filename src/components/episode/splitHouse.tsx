@@ -29,23 +29,30 @@ export const PersistentSplitHouse: EpisodeType = {
 };
 
 function generate(initialGamestate: GameState): Episode {
-    let currentGameState = new MutableGameState(initialGamestate);
+    let currentGameState: GameState = initialGamestate;
     const scenes: Scene[] = [];
     const split0 = generateBBVanillaScenes(currentGameState, {
         veto: GoldenVeto,
         splitIndex: 0,
     });
-    currentGameState = split0.gameState;
-    const split0prevHoH = _.cloneDeep(split0.gameState.previousHOH);
-    currentGameState.previousHOH = _.cloneDeep(initialGamestate.previousHOH) || [];
+
+    const split0prevHoH = split0.gameState.previousHOH.map(h => h);
+
+    const midState = new MutableGameState(split0.gameState);
+    midState.previousHOH = (initialGamestate.previousHOH || []).map(
+        h => midState.houseguestCache[h.id] ?? h
+    );
     split0.scenes.forEach((scene) => scenes.push(scene));
-    nonEvictedHouseguestsSplit(1, currentGameState).forEach((hg) => {
-        currentGameState.currentLog.votes[hg.id] = new BlankVote();
+
+    nonEvictedHouseguestsSplit(1, midState).forEach((hg) => {
+        midState.currentLog.votes[hg.id] = new BlankVote();
     });
-    currentGameState.incrementLogIndex();
-    nonEvictedHouseguestsSplit(0, currentGameState).forEach((hg) => {
-        currentGameState.currentLog.votes[hg.id] = new BlankVote();
+    midState.incrementLogIndex();
+    nonEvictedHouseguestsSplit(0, midState).forEach((hg) => {
+        midState.currentLog.votes[hg.id] = new BlankVote();
     });
+
+    currentGameState = new GameState(midState);
 
     const intermissionScene = new Scene({
         title: "[Outdoors]",
@@ -58,9 +65,15 @@ function generate(initialGamestate: GameState): Episode {
         veto: GoldenVeto,
         splitIndex: 1,
     });
-    currentGameState = split1.gameState;
+
+    const finalState = new MutableGameState(split1.gameState);
     split1.scenes.forEach((scene) => scenes.push(scene));
-    split0prevHoH && currentGameState.previousHOH.push(...split0prevHoH);
+    if (split0prevHoH.length > 0) {
+        finalState.previousHOH.push(
+            ...split0prevHoH.map(h => finalState.houseguestCache[h.id] ?? h)
+        );
+    }
+
     return new Episode({
         gameState: new GameState(currentGameState),
         initialGamestate,

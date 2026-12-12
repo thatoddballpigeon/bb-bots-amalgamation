@@ -17,8 +17,8 @@ const STAT_META = [
         desc: 'Strategy, puzzles, and mental endurance.'
     },
     {
-        key: 'endurance',
-        label: 'Endurance',
+        key: 'stamina',
+        label: 'Stamina',
         color: '#4ade80',
         desc: 'Endurance under pressure over time.'
     },

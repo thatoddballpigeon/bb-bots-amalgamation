@@ -5,6 +5,7 @@ import { generateSafetyChainScene } from "./scenes/safetyChainScene";
 export const SafetyChain: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n >= finalists,
     eliminates: 1,
+    advancesWeek: true,
     chainable: true,
     name: "Safety Chain",
     emoji: "⛓️",

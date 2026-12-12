@@ -1,27 +1,24 @@
 import React from "react";
-import { GameState, PlayerProfile } from "../../model";
+import { PlayerProfile } from "../../model";
 import { MemoryWall } from "../memoryWall";
 import { HasText } from "../layout/text";
 import { CenteredBold } from "../layout/centered";
 import { Tribe } from "../../model/tribe";
 import { classifyRelationship, RelationshipType } from "../../utils/ai/classifyRelationship";
 import {
-    getCast,
-    newEpisode,
+    displayMode$,
     overwriteCast,
-    pushToMainContentStream,
     selectedPlayer$,
 } from "../../subjects/subjects";
-import { PregameScreen } from "../pregameScreen/pregameScreen";
-import { Screens } from "../topbar/topBar";
-import { PregameEpisode } from "../episode/pregameEpisode";
+import { startPregame } from "../pregameScreen/pregameScreen";
 import { selectPlayer } from "../playerPortrait/selectedPortrait";
 import { getLastHoHPlaysVeto, getLastJurySize, getLastFinalistSize } from "../seasonEditor/seasonEditorPage";
 import { Subject, Subscription } from "rxjs";
-import { firstImpressionsMap, isWellDefined, Relationships } from "../../utils";
+import { clearAllRelationships, firstImpressionsMap, isWellDefined, randomizeAllRelationships, Relationships } from "../../utils";
 import { shuffle } from "lodash";
 import { textColor } from "../../model/color";
 import { listFullName } from "../../utils/listStrings";
+import { popularityMode } from "../../model/portraitDisplayMode";
 
 interface RelationshipScreenProps {
     profiles: PlayerProfile[];
@@ -53,7 +50,7 @@ export class EditRelationshipsScreen extends React.Component<
             (props.initialTribes ? this.initalizeTribes(props.profiles, props.initialTribes) : {});
         this.state = {
             cast: props.profiles,
-            relationships: props.relationships && Object.keys(props.relationships).length > 0 ? props.relationships : firstImpressionsMap(props.profiles, false),
+            relationships: props.relationships && Object.keys(props.relationships).length > 0 ? props.relationships : firstImpressionsMap(props.profiles),
             currentTribes,
             selectedPlayer: undefined,
             swapButtonActive: false,
@@ -72,39 +69,42 @@ export class EditRelationshipsScreen extends React.Component<
     }
 
     public componentDidMount() {
+        displayMode$.next(popularityMode);
         this.subs.push(
             selectedPlayer$.subscribe({
                 next: (player) => {
-                    if (
-                        this.state.swapButtonActive &&
-                        isWellDefined(player) &&
-                        isWellDefined(this.state.selectedPlayer) // probably redundant but it's only one boolean
-                    ) {
-                        const state = { ...this.state };
-                        const hero = state.cast[this.state.selectedPlayer || 0]; // its never 0
-                        const villain = state.cast[player!.id];
-                        const tempImage = hero.imageURL;
-                        const tempName = hero.name;
-                        hero.imageURL = villain.imageURL;
-                        hero.name = villain.name;
-                        villain.imageURL = tempImage;
-                        villain.name = tempName;
+                    const { swapButtonActive, selectedPlayer, cast } = this.state;
+                    if (swapButtonActive && player?.id != null && selectedPlayer != null) {
+                        if (player.id !== selectedPlayer) {
+                            const updatedCast = [...cast];
+                            const hero = updatedCast[selectedPlayer];
+                            const villain = updatedCast[player.id];
+
+                            updatedCast[selectedPlayer] = { ...villain };
+                            updatedCast[player.id] = { ...hero };
+
+                            this.setState({
+                                cast: updatedCast,
+                                swapButtonActive: false,
+                            });
+                        }
+
                         selectPlayer(null);
                         return;
                     }
-
-                    const swapButtonActive = false;
-                    this.setState({ selectedPlayer: player?.id, swapButtonActive });
+                    this.setState({
+                        selectedPlayer: player?.id,
+                        swapButtonActive: false,
+                    });
                 },
             }),
             relationshipUpdate$.subscribe({
                 next: (update) => {
                     const { hero, villain, strength, romance, locked } = update;
 
-                    console.log(`STREAM RECEIVED -> Updating Hero: ${hero} | Villain: ${villain}`);
                     const strengthValue = Math.max(-100, Math.min(100, strength));
                     const romanceValue = Math.max(0, Math.min(100, romance));
-                    
+
                     this.setState((prevState) => {
                         const currentHeroRow = prevState.relationships[hero] || {};
                         const currentTargetData = currentHeroRow[villain] || {};
@@ -153,9 +153,8 @@ export class EditRelationshipsScreen extends React.Component<
             ? this.state.swapButtonActive
                 ? "Select a houseguest to swap with."
                 : `Select another houseguest to edit their relationship with ${listFullName(selectedName)}.`
-            : `Select a houseguest to edit their relationships${
-                  props.initialTribes?.length ? " and change their team" : ""
-              }.`;
+            : `Select a houseguest to edit their relationships${props.initialTribes?.length ? " and change their team" : ""
+            }.`;
 
         const tribeChoices = props.initialTribes?.map((tribe) => (
             <div
@@ -183,17 +182,35 @@ export class EditRelationshipsScreen extends React.Component<
         const disabledStyle = someoneSelected ? {} : { opacity: 0.5, cursor: "not-allowed" };
         return (
             <HasText>
-                <MemoryWall splits={[{ houseguests: profiles }]} />
+                <MemoryWall showAll={true} showInfo={false} splits={[{ houseguests: profiles }]} relationships={this.state.relationships} />
                 <CenteredBold>{helpText}</CenteredBold>
                 <div className="buttons is-centered">
                     <button
                         className={`button is-warning`}
                         onClick={() => {
-                            this.setState({ relationships: firstImpressionsMap(this.props.profiles, true) });
+                            this.setState({ relationships: randomizeAllRelationships(this.state.relationships, this.props.profiles.length) });
                             selectPlayer(null);
                         }}
                     >
                         Random All
+                    </button>
+                    <button
+                        className={`button is-success`}
+                        onClick={() => {
+                            this.setState({ relationships: firstImpressionsMap(this.props.profiles) });
+                            selectPlayer(null);
+                        }}
+                    >
+                        Set to Default
+                    </button>
+                    <button
+                        className={`button is-danger`}
+                        onClick={() => {
+                            this.setState({ relationships: clearAllRelationships(this.state.relationships, this.props.profiles.length) });
+                            selectPlayer(null);
+                        }}
+                    >
+                        Reset All
                     </button>
                     <button
                         className={`button is-primary ${this.state.swapButtonActive ? `is-light` : ``}`}
@@ -225,32 +242,18 @@ export class EditRelationshipsScreen extends React.Component<
                 ) : (
                     <button
                         className="button is-success"
-                        onClick={async () => {
-                            console.log("Saving relationships:", this.state.relationships[0][1]);
-console.log("Cast player 0 object:", this.state.cast[0]);
+                        onClick={() => {
                             overwriteCast(this.state.cast, {
                                 relationships: this.state.relationships,
                                 initialTribes: this.props.initialTribes,
                                 currentTribes: this.state.currentTribes,
                             });
-                            selectPlayer(null);
-                            // i removed the unncessary awaits. i think it's fine now?
-                            newEpisode(null);
-                            await Promise.resolve();
-                            newEpisode(
-                                new PregameEpisode(
-                                    new GameState({
-                                        players: getCast(),
-                                        relationships: this.state.relationships,
-                                        jury: getLastJurySize(),
-                                        finalists: getLastFinalistSize(),
-                                        hohPlaysVeto: getLastHoHPlaysVeto(),
-                                    })
-                                )
-                            );
-                            pushToMainContentStream(
-                                <PregameScreen cast={this.state.cast} options={this.state} />,
-                                Screens.Ingame
+
+                            startPregame(
+                                getLastJurySize(),
+                                getLastFinalistSize(),
+                                getLastHoHPlaysVeto(),
+                                this.state.cast
                             );
                         }}
                     >
@@ -278,16 +281,16 @@ export function getProfiles(
         if (heroRelationships) {
             for (let villainId = 0; villainId < totalGuests; villainId++) {
                 if (i === villainId) continue;
-                
+
                 const relationship = heroRelationships[villainId];
                 if (relationship) {
                     myRelationships.push(relationship);
                 }
             }
         }
-        
-        const housePopularity = myRelationships.length > 0 
-            ? myRelationships.reduce((a, b) => a + (b.strength ?? 0), 0) / myRelationships.length 
+
+        const housePopularity = myRelationships.length > 0
+            ? myRelationships.reduce((a, b) => a + (b.strength ?? 0), 0) / myRelationships.length
             : 0;
 
         return {
@@ -302,7 +305,7 @@ export function getProfiles(
     const profiles = _profiles.map((hero, i) => {
         let friends = 0;
         let enemies = 0;
-        
+
         const myLocalRelationships: Record<number, Relationships> = {};
         const heroRelationships = relationships[i];
 
@@ -311,21 +314,19 @@ export function getProfiles(
                 if (i === villainId) continue;
 
                 const relationship = heroRelationships[villainId];
-                
+
                 if (relationship) {
                     if (!myLocalRelationships[villainId]) {
                         myLocalRelationships[villainId] = {};
                     }
-                    
+
                     myLocalRelationships[villainId] = relationship;
-                    
+
                     const villainProfile = _profiles[villainId];
                     if (!villainProfile) continue;
 
                     const type = classifyRelationship(
-                        hero.housePopularity,
-                        villainProfile.housePopularity,
-                        relationship.strength ?? 0
+                        relationship
                     );
 
                     if (type === RelationshipType.Friend) {
@@ -345,7 +346,7 @@ export function getProfiles(
             relationships: myLocalRelationships,
         };
     });
-    
+
     return profiles;
 }
 

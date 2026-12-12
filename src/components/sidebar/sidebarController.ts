@@ -31,6 +31,7 @@ export class SidebarController {
     private _isProcessing: boolean = false;
     private subscriptions: Subscription[] = [];
     private season: Season = new Season();
+    private episodes: Episode[] = [];
     private scenes: IndexedScene[] = [];
     private selectedEpisode: number = 0;
 
@@ -80,43 +81,38 @@ export class SidebarController {
         }
     }
 
-    private switchSceneRelative = async (delta: number) => {
+    private switchSceneRelative = (delta: number) => {
         if (this._isProcessing) return;
+
         const selectedScene = this.view.state.selectedScene;
         const renderedScenes = this.scenes.length;
         const targetScene = selectedScene + delta;
-        if (targetScene < 0) {
+
+        if (targetScene < 0) return;
+
+        if (targetScene < renderedScenes) {
+            this.switchToScene(targetScene);
             return;
         }
-        const lastEpisode = this.view.state.episodes[this.view.state.episodes.length - 1];
-        if (targetScene < renderedScenes) {
-            // Go back to an earlier scene
-            this.switchToScene(targetScene);
-        } else if (targetScene === renderedScenes) {
-            // Generate a new scene, then jump to it
-            this._isProcessing = true;
+
+        if (targetScene === renderedScenes) {
+            const lastEpisode = this.view.state.episodes[this.view.state.episodes.length - 1];
+            if (!lastEpisode) return;
+
             const currentGameState = lastEpisode.gameState;
-            const newPlayerCount = nonEvictedHouseguests(lastEpisode.gameState).length;
+            const newPlayerCount = nonEvictedHouseguests(currentGameState).length;
+
             if (newPlayerCount > 0) {
-                setTimeout(() => {
-                    if (this.view.state.selectedScene !== selectedScene) {
-                        this._isProcessing = false;
-                        return;
-                    }
-                    if (currentGameState.log[currentGameState.episode]) {
-                        computeEpisodeRating(currentGameState);
-                    }
-                    console.time("SimMath");
-                    const generatedEpisode = this.season.renderEpisode(currentGameState);
-                    newEpisode(generatedEpisode);
-                    console.timeEnd("SimMath");
-                    requestAnimationFrame(() => {
-                        this._isProcessing = false;
-                        if (targetScene <= this.scenes.length) this.switchToScene(targetScene);
-                    });
-                }, 100);
-            } else {
-                this._isProcessing = false;
+                if (currentGameState.log[currentGameState.episode] && currentGameState.episode > 0) {
+                    computeEpisodeRating(currentGameState);
+                }
+                const generatedEpisode = this.season.renderEpisode(currentGameState);
+                newEpisode(generatedEpisode);
+
+                // this.scenes is already updated synchronously by onNewEpisode!
+                if (targetScene < this.scenes.length) {
+                    this.switchToScene(targetScene);
+                }
             }
         }
     };
@@ -144,18 +140,20 @@ export class SidebarController {
 
     private onNewEpisode(episode: Episode | null) {
         if (!episode) {
-            this.view.setState({ episodes: [], selectedScene: 0 });
+            this.episodes = [];
             this.scenes = [];
-        } else {
-            const newState = { ...this.view.state };
-            // starts at -1: prevent OBOE
-            const latestIndex = this.scenes.length === 0 ? -1 : this.scenes[this.scenes.length - 1].index;
-            const index = latestIndex + 1;
-            this.scenes.push({ scene: episode, index });
-            episode.scenes.forEach((scene) => this.scenes.push({ scene, index }));
-            newState.episodes.push(episode);
-            this.view.setState(newState);
+            this.view.setState({ episodes: [], selectedScene: 0 });
+            return;
         }
+
+        const latestIndex = this.scenes.length === 0 ? -1 : this.scenes[this.scenes.length - 1].index;
+        const index = latestIndex + 1;
+
+        this.episodes.push(episode);
+        this.scenes.push({ scene: episode, index });
+        episode.scenes.forEach((scene) => this.scenes.push({ scene, index }));
+
+        this.view.setState({ episodes: [...this.episodes] });
     }
 
     public destroy() {

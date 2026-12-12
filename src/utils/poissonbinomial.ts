@@ -6,6 +6,17 @@ import { fft } from "./fft";
 // Due to the high complexity of this function, it has been optimized for readability.
 // And even then, it's still pretty spooky.
 
+export function normalCdf(z: number): number {
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
+    const prob =
+        d *
+        t *
+        (0.31938153 +
+            t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return z > 0 ? 1 - prob : prob;
+}
+
 export function pbincdf(pp: number[]): number[] {
     const p: number[] = [];
     const zeros: number[] = [];

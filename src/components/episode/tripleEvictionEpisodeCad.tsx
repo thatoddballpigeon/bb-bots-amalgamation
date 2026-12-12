@@ -15,7 +15,7 @@ export const TripleEvictionCad: EpisodeType = {
 };
 
 export function generateTripleEvictionCad(initialGamestate: GameState): Episode {
-    let currentGameState = new MutableGameState(initialGamestate);
+    let currentGameState: GameState = initialGamestate;
 
     currentGameState.incrementLogIndex();
     const tripleEvictionCad = generateBBVanillaScenes(currentGameState, {
@@ -25,7 +25,7 @@ export function generateTripleEvictionCad(initialGamestate: GameState): Episode 
         votingTo: "Save",
         hohCompetitionCustomText:
             `Houseguests, please return to the living room. Tonight will be
-                ${currentGameState.week > 1 ? "another triple" : "a triple"} eviction.`,
+                ${currentGameState.episodeIndex > 1 ? "another triple" : "a triple"} eviction.`,
     });
     currentGameState = tripleEvictionCad.gameState;
 

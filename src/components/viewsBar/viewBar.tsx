@@ -1,5 +1,5 @@
 import React from "react";
-import { popularityMode, powerMode } from "../../model/portraitDisplayMode";
+import { popularityMode, powerMode, pregameMode } from "../../model/portraitDisplayMode";
 import { ViewBarTag } from "./viewBarTag";
 import { GameState, inJury } from "../../model";
 import { displayMode$ } from "../../subjects/subjects";
@@ -7,14 +7,16 @@ import { displayMode$ } from "../../subjects/subjects";
 export class ViewsBar extends React.Component<{ gameState: GameState }, {}> {
     public constructor(props: { gameState: GameState }) {
         super(props);
-        if (!inJury(this.props.gameState) && displayMode$.value === powerMode) {
-            displayMode$.next(popularityMode);
+        if (!inJury(this.props.gameState)) {
+            const display = displayMode$.value;
+            if (display === powerMode || display === pregameMode) displayMode$.next(popularityMode);
         }
     }
 
     componentDidUpdate() {
-        if (!inJury(this.props.gameState) && displayMode$.value === powerMode) {
-            displayMode$.next(popularityMode);
+        if (!inJury(this.props.gameState)) {
+            const display = displayMode$.value;
+            if (display === powerMode || display === pregameMode) displayMode$.next(popularityMode);
         }
     }
 
@@ -24,8 +26,8 @@ export class ViewsBar extends React.Component<{ gameState: GameState }, {}> {
                 <div className="level is-mobile" key="viewsbar">
                     {inJury(this.props.gameState) && (
                         <>
-                        <ViewBarTag mode={popularityMode} text={"Relationships"}></ViewBarTag>
-                        <ViewBarTag mode={powerMode} text={"Endgame Winrate"}></ViewBarTag>
+                            <ViewBarTag mode={popularityMode} text={"Relationships"}></ViewBarTag>
+                            <ViewBarTag mode={powerMode} text={"Endgame Winrate"}></ViewBarTag>
                         </>
                     )}
                 </div>

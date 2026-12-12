@@ -1,5 +1,5 @@
 import React from "react";
-import { GameState, getHouseguestById, hgPreferredName } from "../gameState";
+import { GameState, getHouseguestById } from "../gameState";
 import { CenteredItallic, Centered } from "../../components/layout/centered";
 import {
     EndgameTableCell,
@@ -30,7 +30,7 @@ export class SaveVote implements VoteType {
     text: string = "";
     render = (state: GameState) => (
         <SaveCell key={getKey()}>
-            <Centered noMargin={true}>{this.text ? this.text : hgPreferredName(getHouseguestById(state, this.id))}</Centered>
+            <Centered noMargin={true}>{this.text ? this.text : getHouseguestById(state, this.id).preferredName(state)}</Centered>
         </SaveCell>
     );
     constructor(id: number, text?: string) {
@@ -43,7 +43,7 @@ export class NormalVote implements VoteType {
     id: number;
     render = (state: GameState) => (
         <EndgameTableCell key={getKey()}>
-            <Centered noMargin={true}>{hgPreferredName(getHouseguestById(state, this.id))}</Centered>
+            <Centered noMargin={true}>{getHouseguestById(state, this.id).preferredName(state)}</Centered>
         </EndgameTableCell>
     );
     constructor(id: number) {
@@ -98,7 +98,7 @@ export class PoVvote implements VoteType {
     render = (state: GameState) => {
         return (
             <PoVCell key={getKey()}>
-                <CenteredItallic noMargin={true}>{hgPreferredName(getHouseguestById(state, this.id))}</CenteredItallic>
+                <CenteredItallic noMargin={true}>{getHouseguestById(state, this.id).preferredName(state)}</CenteredItallic>
             </PoVCell>
         );
     };
@@ -136,7 +136,7 @@ export class HoHVote implements VoteType {
     }
 
     private hohVote(state: GameState): JSX.Element {
-        return <CenteredItallic noMargin={true}>{hgPreferredName(getHouseguestById(state, this.id))}</CenteredItallic>;
+        return <CenteredItallic noMargin={true}>{getHouseguestById(state, this.id).preferredName(state)}</CenteredItallic>;
     }
 
     render = (state: GameState) => {

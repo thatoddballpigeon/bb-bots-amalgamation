@@ -1,5 +1,5 @@
 import React from "react";
-import { isWellDefined, roundTwoDigits } from "../../utils";
+import { isNotWellDefined, isWellDefined, roundTwoDigits } from "../../utils";
 import { ProfileHouseguest, PortraitProps, PortraitState } from "../memoryWall";
 import { isSomeoneElseSelected, SelectedPlayerData } from "./selectedPortrait";
 import {
@@ -7,21 +7,16 @@ import {
     RelationshipType as Relationship,
     classifyRelationship,
 } from "../../utils/ai/classifyRelationship";
-import { getSelectedPlayer } from "../../subjects/subjects";
-
-export function heroIsPregame(hero: PortraitProps): boolean {
-    const heroIsZero =
-        hero.friends === 0 && hero.enemies === 0 && hero.housePopularity === 0 && hero.targetingMe === 0;
-    return heroIsZero || (hero.friends === undefined && hero.enemies === undefined);
-}
+import { displayMode$, getSelectedPlayer } from "../../subjects/subjects";
+import { pregameMode } from "../../model/portraitDisplayMode";
 
 export function generatePowerSubtitle(
     hero: PortraitProps,
     state: PortraitState,
     _: boolean | undefined
-): any[] {
+): JSX.Element[] {
     let key = 0;
-    let subtitle: any[] = [];
+    let subtitle: JSX.Element[] = [];
     key = addCompsLine(hero, subtitle, key);
     if (!hero.isEvicted && state.powerRanking !== undefined) {
         const data = getSelectedPlayer() as SelectedPlayerData | null;
@@ -31,9 +26,8 @@ export function generatePowerSubtitle(
             subtitle.push(<div key={key++}>I WOULD</div>);
         } else {
             subtitle.push(
-                <div key={key++}>{`WIN ${roundTwoDigits(state.powerRanking)}%${
-                    hero.targetingMe ? ` | 🎯 ${hero.targetingMe}` : ""
-                }`}</div>
+                <div key={key++}>{`WIN ${roundTwoDigits(state.powerRanking)}%${hero.targetingMe ? ` | 🎯 ${hero.targetingMe}` : ""
+                    }`}</div>
             );
         }
     } else {
@@ -46,45 +40,97 @@ export function generatePopularitySubtitle(
     hero: PortraitProps,
     state: PortraitState,
     detailed: boolean = false
-): any[] {
+): JSX.Element[] {
     let key = 0;
-    let subtitle: any[] = [];
-    // removed popularity line. sorry bros
+    let subtitle: JSX.Element[] = [];
+    key = addPopularityLine(state, hero, detailed, subtitle, key);
     // competition wins
     key = addCompsLine(hero, subtitle, key);
-    subtitle.push(<br key={key++} style={{ lineHeight: 1 }} />);
+    ({ subtitle, key } = addFriendEnemyCountTitles(hero, subtitle, key));
     return subtitle;
 }
 
-// might use this smwhere else
+export function generateRelationshipSubtitle(
+    props: PortraitProps,
+    state: PortraitState,
+    detailed: boolean = false
+): JSX.Element[] {
+    const selectedPlayer = getSelectedPlayer();
+    const someoneElseSelected = isSomeoneElseSelected(selectedPlayer, props) && !props.ignoreSelected;
+
+    // Nothing selected, THIS portrait is the selected player, or ignoreSelected is true
+    if (!someoneElseSelected || !selectedPlayer || props.isEvicted) {
+        return generatePopularitySubtitle(props, state, detailed);
+    }
+
+    const { strength = 0, romance = 0 } = state.selectedRelationship ?? {};
+    const lines: JSX.Element[] = [
+        <div key="rel-strength">Feelings: {Math.round(strength)}%</div>,
+    ];
+
+    if (romance > 0) {
+        lines.push(<div key="rel-romance">Romance: {Math.round(romance)}%</div>);
+    }
+
+    if (detailed) {
+        const mutualStrength = state.mutualRelationship?.strength ?? 0;
+        lines.push(
+            <div key="rel-mutual">
+                Mutual: {Math.round(mutualStrength)}%
+            </div>
+        );
+    }
+
+    if (!props.isEvicted && displayMode$.value !== pregameMode) {
+        const titles = friendOrEnemyTitle(props, selectedPlayer);
+        lines.push(...titles.map((txt, idx) => <div key={`rel-title-${idx}`}>{txt}</div>));
+    }
+
+    return lines;
+}
+
+function addFriendEnemyCountTitles(hero: PortraitProps, subtitle: JSX.Element[], key: number) {
+    if (displayMode$.value === pregameMode) {
+        subtitle = subtitle.concat(<br key={key++} />);
+        return { subtitle, key };
+    }
+    if (!hero.isEvicted) {
+        const titles = friendEnemyCountTitle(hero);
+        subtitle = subtitle.concat(titles.map((txt) => <div key={key++}>{txt}</div>));
+    } else {
+        subtitle.push(<br key={key++} style={{ lineHeight: 1 }} />);
+    }
+    return { subtitle, key };
+}
+
 function addPopularityLine(
     state: { housePopularity?: number },
     hero: PortraitProps,
     detailed: boolean,
-    subtitle: any[],
+    subtitle: JSX.Element[],
     key: number
 ) {
-    let popularity = state.housePopularity ?? hero.housePopularity;
-    if (popularity === undefined || popularity === null || hero.isEvicted) return key;
-
-    if (popularity > 1 || popularity < -1) {
-        popularity = hero.housePopularity ?? 0; 
+    if (displayMode$.value === pregameMode) {
+        subtitle.push(<br key={key++} />);
+        return key;
     }
+    const popularity = state.housePopularity ?? hero.housePopularity;
+    if (isNotWellDefined(popularity) || hero.isEvicted) return key;
 
-    const parts = [`${roundTwoDigits(popularity)}%`];
-    const deltaPop = getDeltaPopularity(hero, popularity);
+    const parts = [`${Math.round(popularity)}%`];
+    const deltaPop = Math.round(getDeltaPopularity(hero, popularity));
 
     if (detailed && deltaPop !== 0) {
         const arrow = deltaPop > 0 ? "↑" : "↓";
-        parts.push(`| ${arrow} ${deltaPop}%`);
+        parts.push(`| ${arrow} ${Math.abs(deltaPop)}%`);
     }
 
     subtitle.push(<div key={key}>{parts.join(" ")}</div>);
-    
+
     return key + 1;
 }
 
-function addCompsLine(hero: PortraitProps, subtitle: any[], key: number) {
+function addCompsLine(hero: PortraitProps, subtitle: JSX.Element[], key: number) {
     if (compWins(hero)) {
         subtitle.push(<div key={key++}>{`${compWins(hero)}`}</div>);
     } else {
@@ -94,44 +140,48 @@ function addCompsLine(hero: PortraitProps, subtitle: any[], key: number) {
 }
 
 function getDeltaPopularity(houseguest: PortraitProps, statePopularity: number) {
-    if (roundTwoDigits(houseguest.housePopularity) !== roundTwoDigits(statePopularity)) {
+    if (houseguest.housePopularity !== statePopularity) {
         return 0;
     }
-    return houseguest.deltaPopularity ? roundTwoDigits(houseguest.deltaPopularity) : 0;
+    return houseguest.deltaPopularity ?? 0;
 }
 
 function compWins(houseguest: ProfileHouseguest): string {
-    return `${houseguest.hohWins ? `♔ ${houseguest.hohWins}` : ""}${
-        houseguest.povWins && houseguest.hohWins
-            ? `|🛇 ${houseguest.povWins}`
-            : houseguest.povWins
-            ? `🛇 ${houseguest.povWins}`
-            : ""
-    }${(houseguest.hohWins || houseguest.povWins) && houseguest.nominations ? "|" : ""}${
-        houseguest.nominations ? `✘ ${houseguest.nominations}` : ""
-    }`;
+    const parts: string[] = [];
+
+    if (houseguest.hoh?.hohWins) {
+        parts.push(`♔ ${houseguest.hoh.hohWins}`);
+    }
+    if (houseguest.pov?.povWins) {
+        parts.push(`🛇 ${houseguest.pov.povWins}`);
+    }
+    if (houseguest.nominations) {
+        parts.push(`✘ ${houseguest.nominations}`);
+    }
+
+    return parts.join("|");
 }
 
 function friendOrEnemyTitle(hero: PortraitProps, villain: SelectedPlayerData): string[] {
     const titles: string[] = [];
-    titles.push(
-        RelationshipTypeToSymbol[
-            classifyRelationship(hero.housePopularity || 0, villain.housePopularity, 0)
-        ]
-    );
+    const relationship = hero.relationships?.[villain.id];
+    if (relationship) {
+        const relation = classifyRelationship(relationship);
+        if (relation) titles.push(
+            RelationshipTypeToSymbol[relation]
+        );
+    }
     return titles;
 }
 
 function friendEnemyCountTitle(hero: PortraitProps): string[] {
-    const titles: string[] = [];
-    const count =
-        isWellDefined(hero.friends) && isWellDefined(hero.enemies)
-            ? { friends: hero.friends, enemies: hero.enemies }
-            : { friends: 0, enemies: 0 };
-    titles.push(
-        `${count.friends} ${RelationshipTypeToSymbol[Relationship.Friend]}| ${count.enemies} ${
-            RelationshipTypeToSymbol[Relationship.Enemy]
-        }${hero.targetingMe ? `| 🎯 ${hero.targetingMe}` : ""}`
-    );
-    return titles;
+    const friends = hero.friends ?? 0;
+    const enemies = hero.enemies ?? 0;
+    const parts: string[] = [];
+
+    if (friends > 0) parts.push(`${friends} ${RelationshipTypeToSymbol[Relationship.Friend]}`);
+    if (enemies > 0) parts.push(`${enemies} ${RelationshipTypeToSymbol[Relationship.Enemy]}`);
+    if (hero.targetingMe) parts.push(`🎯 ${hero.targetingMe}`);
+
+    return parts.length > 0 ? [parts.join(" | ")] : [];
 }

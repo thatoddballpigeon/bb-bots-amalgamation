@@ -1,5 +1,5 @@
 import "../playerPortrait/charCard.scss";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import FileDrop from "react-file-drop";
 import { PlayerProfile } from "../../model";
 import { CharacterCard } from "../playerPortrait/characterCard";
@@ -10,7 +10,6 @@ import { selectCastPlayer } from "../playerPortrait/selectedPortrait";
 import { pushToMainContentStream, selectedCastPlayer$, overwriteCast } from "../../subjects/subjects";
 import { HasText } from "../layout/text";
 import { Centered } from "../layout/centered";
-import { Subscription } from "rxjs";
 import { HelpLink } from "../episode/allianceList";
 import { SeasonEditorPage } from "../seasonEditor/seasonEditorPage";
 import { Screens } from "../topbar/topBar";
@@ -27,23 +26,24 @@ interface CastingScreenProps {
 }
 
 export interface CharacterSheetData {
-    imageURL?: string,
-    name?: string[],
-    alias?: string,
-    gender?: string,
-    age?: number,
-    hometown?: string,
-    occupation?: string,
-    personality?: string,
-    archetype?: string,
-    stats?: StatsMap,
+    imageURL?: string;
+    name?: string[];
+    alias?: string;
+    gender?: string;
+    age?: number;
+    hometown?: string;
+    occupation?: string;
+    quote?: string;
+    personality?: string;
+    archetype?: string;
+    stats?: StatsMap;
     traits?: number[];
-    intruder?: Intruder,
-    secretTwin?: SecretTwin,
-    popularity?: Popularity,
-    disableShowmances?: boolean,
-    attractedTo?: string[],
-    castingScreenId?: number
+    intruder?: Intruder;
+    secretTwin?: SecretTwin;
+    popularity?: Popularity;
+    disableShowmances?: boolean;
+    attractedTo?: string[];
+    castingScreenId?: number;
 }
 
 interface TwinOption {
@@ -81,6 +81,8 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
     });
     const [selectedPlayers, setSelectedPlayers] = useState<Set<number>>(() => new Set<number>());
 
+    const [isUploading, setIsUploading] = useState(false);
+
     useEffect(() => {
         const sub = selectedCastPlayer$.subscribe((nextSelectedPlayers) => {
             setSelectedPlayers(nextSelectedPlayers);
@@ -91,48 +93,56 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
 
     const twinOptionsMap = useMemo(() => {
         return players.map((p, idx) => {
-            const nameStr = Array.isArray(p.name) 
-                ? p.name.join(" ").trim() 
+            const nameStr = Array.isArray(p.name)
+                ? p.name.join(" ").trim()
                 : (p.name || `Contestant ${idx + 1}`);
             return { id: idx ?? -1, name: nameStr };
         }).sort((a, b) => a.name.localeCompare(b.name));
     }, [players]);
 
-    const handleDrop = (files: FileList | null) => {
-        if (!files) return;
-        for (let i = 0; i < files.length; i++) {
-            const file = files[i];
-            if (file.type !== 'application/json') continue;
-            const reader = new FileReader();
-            reader.onload = (e: ProgressEvent<FileReader>) => {
-                try {
-                    const result = e.target?.result as string;
-                    handleJSON(result);
-                } catch (error) {
-                    console.error("Invalid JSON file format:", error);
-                    alert("Failed to import JSON file. File type/format may be incorrect.");
-                } finally {
-                    reader.onload = null;
-                };
-            };
-            reader.readAsText(file);
+    const handleDrop = async (files: FileList | null) => {
+        if (!files || files.length === 0) return;
+
+        const jsonFiles = Array.from(files).filter(
+            (file) => file.type === "application/json" || file.name.endsWith(".json")
+        );
+
+        if (jsonFiles.length === 0) return;
+
+        setIsUploading(true);
+
+        try {
+            await Promise.all(
+                jsonFiles.map(async (file) => {
+                    try {
+                        const text = await file.text();
+                        handleJSON(text);
+                    } catch (error) {
+                        console.error("Invalid JSON file format:", error);
+                        alert("Failed to import JSON file. File type/format may be incorrect.");
+                    }
+                })
+            );
+        } finally {
+            setIsUploading(false);
         }
     };
 
-    const handleJSON = useCallback((file: string) => {
+
+    const handleJSON = (file: string) => {
         try {
             const json = JSON.parse(file);
             if (!Array.isArray(json)) return;
 
             setPlayers((prevPlayers) => {
                 const updatedPlayers = [...prevPlayers];
-                const indexOffset = prevPlayers.length; 
+                const indexOffset = prevPlayers.length;
                 const newlyAddedPlayers: PlayerProfile[] = [];
 
                 for (let i = 0; i < json.length; i++) {
                     const data = json[i];
                     const player = newPlayer(data);
-                    
+
                     updatedPlayers.push(player);
                     newlyAddedPlayers.push(player);
                 }
@@ -143,14 +153,37 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                     const globalPlayerIndex = indexOffset + i;
                     const player = updatedPlayers[globalPlayerIndex];
                     if (
-                        player.secretTwin.isTwin && 
-                        typeof importedTwinIndex === "number" && 
-                        importedTwinIndex >= 0 && 
-                        importedTwinIndex < json.length
+                        player.secretTwin.isTwin &&
+                        !player.secretTwin.isPrimaryTwin &&
+                        typeof importedTwinIndex === "number" &&
+                        importedTwinIndex >= 1 &&
+                        importedTwinIndex <= json.length
                     ) {
-                        const globalPartnerIndex = indexOffset + importedTwinIndex;
-                        const partner = updatedPlayers[globalPartnerIndex - 1];
-                        player.secretTwin.twinPartner = globalPartnerIndex - 1;
+                        const globalPartnerIndex = indexOffset + importedTwinIndex - 1;
+                        const partner = updatedPlayers[globalPartnerIndex];
+
+                        if (partner) {
+                            updatedPlayers[globalPlayerIndex] = {
+                                ...player,
+                                secretTwin: {
+                                    ...player.secretTwin,
+                                    twinPartner: globalPartnerIndex,
+                                },
+                            };
+
+                            updatedPlayers[globalPartnerIndex] = {
+                                ...partner,
+                                secretTwin: {
+                                    ...partner.secretTwin,
+                                    isTwin: false,
+                                    isPrimaryTwin: true,
+                                    twinPartner: globalPlayerIndex,
+                                    twinEntryEpisode:
+                                        player.secretTwin.twinEntryEpisode ??
+                                        partner.secretTwin.twinEntryEpisode,
+                                },
+                            };
+                        }
                     }
                 }
                 return updatedPlayers;
@@ -158,7 +191,7 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
         } catch (error) {
             console.error("Failed to parse cast JSON file:", error);
         }
-    }, []);
+    };
 
     const handleDownloadJSON = () => {
         let url = "";
@@ -177,10 +210,10 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
             const link = document.createElement('a');
             link.href = url;
             link.download = `${jsonName}.json`;
-            
+
             document.body.appendChild(link);
             link.click();
-            
+
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
         } catch (error) {
@@ -190,26 +223,27 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
         }
     };
 
-    const handleUploadJSON = (event: Event) => {
-        const target = event.target as HTMLInputElement;
-        const files = target?.files;
+    const handleUploadJSON = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const files = event.target.files;
         if (!files || files.length === 0) return;
-        for (let i = 0; i < files.length; i++) {
-            const file = files[i];
-            const reader = new FileReader();
-            reader.onload = (e: ProgressEvent<FileReader>) => {
-                try {
-                    const result = e.target?.result as string;
-                    handleJSON(result);
-                } catch (error) {
-                    console.error("Invalid JSON file format:", error);
-                    alert("Failed to import JSON file. File type/format may be incorrect.");
-                } finally {
-                    reader.onload = null;
-                }
-            };
-            reader.readAsText(file);
-        };
+
+        setIsUploading(true);
+
+        try {
+            await Promise.all(
+                Array.from(files).map(async (file) => {
+                    try {
+                        const text = await file.text();
+                        handleJSON(text);
+                    } catch (error) {
+                        console.error("Failed to parse cast JSON file:", error);
+                        alert("Failed to import JSON file. File type/format may be incorrect.");
+                    }
+                })
+            );
+        } finally {
+            setIsUploading(false);
+        }
     };
 
     const addPlayers = useCallback((_amount: number) => {
@@ -229,6 +263,7 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
             age: randomInt(18, 80),
             hometown: "",
             occupation: "",
+            quote: "",
             personality: PERSONALITIES[0].name,
             archetype: ARCHETYPES[0].name,
             stats: newStatsMap(),
@@ -246,8 +281,8 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                 twinEntryCancelled: false,
                 ...data.secretTwin
             },
-            popularity: { 
-                fame: null, 
+            popularity: {
+                fame: null,
                 popularity: 50,
                 ...data.popularity
             },
@@ -313,7 +348,7 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
 
         setSelectedPlayers((prevSelected) => {
             if (prevSelected.has(castingScreenId)) {
-                selectCastPlayer(castingScreenId); 
+                selectCastPlayer(castingScreenId);
 
                 const updatedSelected = new Set(prevSelected);
                 updatedSelected.delete(castingScreenId);
@@ -393,6 +428,29 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                         }
                     };
                     break;
+                case "personality":
+                    const newPersonality = value ?? "";
+                    const pers = PERSONALITIES.find(a => a.name === newPersonality) || PERSONALITIES[0];
+
+                    updatedPlayers[index] = {
+                        ...player,
+                        personality: newPersonality,
+                        traits: [...(pers.traits ?? player.traits ?? [])]
+                    };
+                    break;
+                case "archetype":
+                    const newArchetype = value ?? "";
+                    const arch = ARCHETYPES.find(a => a.name === newArchetype) || ARCHETYPES[0];
+
+                    updatedPlayers[index] = {
+                        ...player,
+                        archetype: newArchetype,
+                        stats: {
+                            ...player.stats,
+                            ...(arch.stats ?? {})
+                        }
+                    };
+                    break;
                 default:
                     updatedPlayers[index] = { ...player, [key]: value ?? "" };
                     break;
@@ -432,40 +490,59 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                         }
                     };
                     break;
-                case "twinPartner":
+                case "twinPartner": {
                     const partner = newNumber;
-                    if (partner !== -1) {
-                        for (let j = 0; j < updatedPlayers.length; j++) {
-                            if (j === index) continue;
-                            
-                            const other = updatedPlayers[j];
-                            const secretTwin = other.secretTwin;
-                            
-                            if (secretTwin.isTwin && (secretTwin.twinPartner === index || secretTwin.twinPartner === partner)) {
-                                if (secretTwin.twinPartner === partner) {
-                                    updatedPlayers[j] = {
-                                        ...other,
-                                        secretTwin: {
-                                            ...secretTwin,
-                                            isTwin: false,
-                                            isPrimaryTwin: false,
-                                            twinPartner: null,
-                                            twinEntryEpisode: null
-                                        }
-                                    };
-                                }
-                            }
+                    const currentEntryEpisode = updatedPlayers[index].secretTwin.twinEntryEpisode;
+                    for (let j = 0; j < updatedPlayers.length; j++) {
+                        if (j === index) continue;
+
+                        const other = updatedPlayers[j];
+                        const st = other.secretTwin;
+
+                        if (
+                            st.twinPartner === index ||
+                            (partner !== -1 && st.twinPartner === partner) ||
+                            j === partner
+                        ) {
+                            updatedPlayers[j] = {
+                                ...other,
+                                secretTwin: {
+                                    ...st,
+                                    isTwin: false,
+                                    isPrimaryTwin: false,
+                                    twinPartner: null,
+                                    twinEntryEpisode: null,
+                                },
+                            };
                         }
+                    }
+
+                    if (partner !== -1 && updatedPlayers[partner]) {
+                        updatedPlayers[partner] = {
+                            ...updatedPlayers[partner],
+                            secretTwin: {
+                                ...updatedPlayers[partner].secretTwin,
+                                isTwin: false,
+                                isPrimaryTwin: true,
+                                twinPartner: index,
+                                twinEntryEpisode: currentEntryEpisode,
+                            },
+                        };
                     }
 
                     updatedPlayers[index] = {
                         ...updatedPlayers[index],
                         secretTwin: {
                             ...updatedPlayers[index].secretTwin,
-                            twinPartner: partner
-                        }
+                            isTwin: partner !== -1,
+                            isPrimaryTwin: false,
+                            twinPartner: partner === -1 ? null : partner,
+                            twinEntryEpisode: partner === -1 ? null : currentEntryEpisode,
+                        },
                     };
                     break;
+                }
+
                 case "customPopularity":
                     updatedPlayers[index] = {
                         ...player,
@@ -498,8 +575,8 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                     break;
                 case "attractedTo":
                     if (!options) return prevPlayers;
-                    const currentAttraction = player.attractedTo 
-                        ? [...player.attractedTo] 
+                    const currentAttraction = player.attractedTo
+                        ? [...player.attractedTo]
                         : defaultGenderAttraction(player.gender);
 
                     const idx = currentAttraction.indexOf(options.gender);
@@ -559,16 +636,16 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
             return shuffle(updatedPlayers);
         });
     }, [selectedPlayers]);
-    
+
     const handlers = useFormHandlers({
         handleImageURL,
         handleClick,
         handleDelete,
         handleRename,
         handleStatChange,
-        handleCheckboxToggle, 
-        handleNumberChange, 
-        handleStringChange 
+        handleCheckboxToggle,
+        handleNumberChange,
+        handleStringChange
     });
 
     const noPlayers = players.length === 0;
@@ -612,7 +689,7 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                     </button>
                 </div>
                 <div className="level-item">
-                    <AddHouseguestButton addPlayers={addPlayers}/>
+                    <AddHouseguestButton addPlayers={addPlayers} />
                 </div>
                 <div className="level-item">
                     <RandomButton players={players.length} random={random} />
@@ -620,8 +697,10 @@ export function CastingScreen({ cast, ...props }: CastingScreenProps) {
                 <div className="level-item">
                     <button
                         className="button is-success"
-                        disabled={players.length < 2
-                            || players.some(player => 
+                        disabled={
+                            isUploading
+                            || players.length < 2
+                            || players.some(player =>
                                 (player.name[0].trim() === "" && player.alias.trim() === "")
                                 || Object.values(player.stats).reduce((sum: number, val: number) => sum + val, 0) > 30)}
                         onClick={submit}

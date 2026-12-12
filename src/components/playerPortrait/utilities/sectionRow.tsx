@@ -1,5 +1,5 @@
 import "../charCard.scss";
-import React, { useCallback } from "react";
+import React from "react";
 import styled from "styled-components";
 import { getPersonalityClass, PERSONALITIES } from "../personalities";
 import { ARCHETYPES, getArchetypeClass } from "../archetypes";
@@ -60,7 +60,7 @@ export const CCSectionRow = React.memo(function CCSectionRow({
                     {[...ARCHETYPES]
                         .sort((a, b) => a.name.localeCompare(b.name))
                         .map(a => (
-                            <option disabled={"gender" in a && !a.gender.some(gend => gend === gender)} key={a.name} value={a.name}>{a.name}</option>
+                            <option disabled={a.gender && !a.gender.some(gend => gend === gender)} key={a.name} value={a.name}>{a.name}</option>
                         ))
                     }
                 </select>

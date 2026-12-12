@@ -1,10 +1,9 @@
-import { PortraitProps, HouseguestPortrait } from "../memoryWall";
+import { PortraitProps, HouseguestPortrait, PortraitState } from "../memoryWall";
 import { Subscription } from "rxjs";
 import { selectedPlayer$, displayMode$, getSelectedPlayer } from "../../subjects/subjects";
 import { SelectedPlayerData } from "./selectedPortrait";
 import { Rgb } from "../../model/color";
-import { heroIsPregame } from "./subtitle";
-import { shuffle } from "lodash";
+import { Relationships } from "../../utils";
 
 export const selectedColor = new Rgb(51, 255, 249);
 
@@ -15,73 +14,99 @@ export class HouseguestPortraitController {
         this.view = view;
     }
 
-    get defaultState() {
+    get defaultState(): PortraitState {
+        const selected = getSelectedPlayer();
+        const isSelected = this.isSelected(this.view.props, selected);
         return {
-            popularity: this.view.props.popularity,
+            isSelected,
+            housePopularity: isSelected && selected ? selected.housePopularity : this.view.props.housePopularity,
             displayMode: displayMode$.value,
-            powerRanking: this.view.props.powerRanking,
+            powerRanking: isSelected ? 2 : this.view.props.powerRanking,
+            selectedRelationship: undefined,
+            mutualRelationship: undefined,
         };
     }
 
-    public backgroundColor(props: PortraitProps): undefined | string {
-        if (heroIsPregame(props)) {
-            return shuffle([
-                "#ca9389",
-                "#cab389",
-                "#c0ca89",
-                "#cabb89",
-                "#c0ca89",
-                "#cabb89",
-                "#b9ca89",
-                "#98ca89",
-            ])[0];
-        }
+    public isSelected(
+        props: PortraitProps = this.view.props,
+        current: SelectedPlayerData | null = getSelectedPlayer()
+    ): boolean {
+        if (props.ignoreSelected) return false;
+        return current != null && props.id != null && current.id === props.id;
+    }
+
+    public backgroundColor(props: PortraitProps): string | undefined {
         const selectedPlayer = getSelectedPlayer();
-        if (selectedPlayer !== null && selectedPlayer.id === props.id) {
+        if (this.view.state.isSelected) {
             return selectedColor.toHex();
         }
-        return props.isEvicted ? undefined : this.view.state.displayMode.backgroundColor(this.view.state);
+        if (props.isEvicted) return undefined;
+        return this.view.state.displayMode.backgroundColor(this.view.state) ?? "transparent";
     }
 
     public subscribe() {
-        const subs: Subscription[] = [];
-        subs.push(
+        this.unsubscribe();
+        this.subs = [
             selectedPlayer$.subscribe({
                 next: this.refreshData,
-            })
-        );
-        subs.push(
+            }),
             displayMode$.subscribe({
                 next: (displayMode) => this.view.setState({ displayMode }),
-            })
-        );
-        this.subs = subs;
+            }),
+        ];
     }
 
     public unsubscribe() {
         this.subs.forEach((sub) => sub.unsubscribe());
+        this.subs = [];
+    }
+
+    public syncNow() {
+        this.refreshData(getSelectedPlayer());
+        this.view.setState({ displayMode: displayMode$.value });
+    }
+
+    private compareRelationships(data: SelectedPlayerData): Relationships | undefined {
+        if (!data.relationships || this.view.props.id === undefined) return undefined;
+        return data.relationships[this.view.props.id];
     }
 
     private comparePowerRankings(data: SelectedPlayerData): number {
-        // 0 is blue. 1 is orange
-        if (!data.superiors) return 0;
-        const id = this.view.props.id === undefined ? -1 : this.view.props.id;
-        return data.superiors[id];
+        if (!data.superiors || this.view.props.id == null) return 0;
+        return data.superiors[this.view.props.id] ?? 0;
     }
 
     private refreshData = (data: SelectedPlayerData | null) => {
-        const playerIsSelected = data && data.id === this.view.props.id;
-        if (!data || (!playerIsSelected && this.view.props.ignoreSelected)) {
-            this.view.setState(this.defaultState);
+        const { id, ignoreSelected, housePopularity, relationships } = this.view.props;
+        const playerIsSelected = data !== null && id !== null && data.id === id;
+
+        if (!data || (!playerIsSelected && ignoreSelected)) {
+            this.view.setState({
+                isSelected: false,
+                housePopularity,
+                powerRanking: this.view.props.powerRanking,
+                selectedRelationship: undefined,
+                mutualRelationship: undefined,
+            });
+            return;
+        }
+
+        if (playerIsSelected) {
+            this.view.setState({
+                isSelected: true,
+                housePopularity: data.housePopularity,
+                powerRanking: 2,
+                selectedRelationship: undefined,
+                mutualRelationship: undefined,
+            });
         } else {
-            if (playerIsSelected) {
-                this.view.setState({ housePopularity: 2, powerRanking: 2 });
-            } else {
-                this.view.setState({
-                    housePopularity: data.housePopularity,
-                    powerRanking: this.comparePowerRankings(data),
-                });
-            }
+            this.view.setState({
+                isSelected: false,
+                housePopularity,
+                powerRanking: this.comparePowerRankings(data),
+                selectedRelationship: this.compareRelationships(data),
+                mutualRelationship: data.id != null ? relationships?.[data.id] : undefined,
+            });
         }
     };
 }

@@ -1,17 +1,20 @@
 import React from "react";
 import { isSomeoneElseSelected, SelectedPlayerData, selectPlayer } from "./selectedPortrait";
-import { Intruder, isNotWellDefined, Relationships, roundTwoDigits, SecretTwin } from "../../utils";
+import { Intruder, isNotWellDefined, isWellDefined, Relationships, SecretTwin } from "../../utils";
 import { HouseguestPortraitController } from "./houseguestPortraitController";
-import { PortraitDisplayMode } from "../../model/portraitDisplayMode";
+import { PortraitDisplayMode, pregameMode } from "../../model/portraitDisplayMode";
 import styled from "styled-components";
 import { ColorTheme } from "../../theme/theme";
 import { Tribe } from "../../model/tribe";
 import { textColor } from "../../model/color";
-import { cast$, getCast, getSelectedPlayer } from "../../subjects/subjects";
+import { displayMode$, getCast, getSelectedPlayer } from "../../subjects/subjects";
 import { relationshipUpdate$ } from "../editRelationshipsScreen/editRelationshipScreen";
 import { StatsMap } from "../../utils/statsMap";
 import { Popularity } from "../../utils/popularity";
 import { listFullName } from "../../utils/listStrings";
+import { PlayerProfile } from "../../model";
+import { activeScreen$, Screens } from "../topbar/topBar";
+import { Subscription } from "rxjs";
 
 const Subtitle = styled.small`
     font-weight: 100;
@@ -82,6 +85,7 @@ export interface PortraitProps {
     age: number;
     hometown: string;
     occupation: string;
+    quote: string;
     personality: string;
     archetype: string;
     stats: StatsMap;
@@ -111,9 +115,12 @@ export interface PortraitProps {
 }
 
 export interface PortraitState {
+    isSelected: boolean;
     housePopularity?: number;
     powerRanking?: number;
     displayMode: PortraitDisplayMode;
+    selectedRelationship?: Relationships; // Selected player's feelings toward THIS portrait
+    mutualRelationship?: Relationships;
 }
 
 export class HouseguestPortrait extends React.Component<PortraitProps, PortraitState> {
@@ -122,25 +129,31 @@ export class HouseguestPortrait extends React.Component<PortraitProps, PortraitS
     public constructor(props: PortraitProps) {
         super(props);
         this.controller = new HouseguestPortraitController(this);
-        this.state = this.controller.defaultState;
+        this.state = {
+            ...this.controller.defaultState,
+            displayMode: displayMode$.value,
+        };
     }
 
     public componentDidMount() {
-        if (isNotWellDefined(this.props.id)) {
-            return;
-        }
         this.controller.subscribe();
     }
 
+    public componentDidUpdate(prevProps: PortraitProps) {
+        if (prevProps.id !== this.props.id) {
+            this.controller.syncNow();
+            return;
+        }
+    }
     public componentWillUnmount() {
         this.controller.unsubscribe();
     }
 
     private changeRelationship(data: SelectedPlayerData): void {
-        const heroName = listFullName(this.props.name);
-        const villainName = listFullName(data?.name);
-        const strength = this.props.relationships![data.id]?.strength ?? 0;
-        const romance = this.props.relationships![data.id]?.romance ?? 0;
+        const heroName = listFullName(data?.name);
+        const villainName = listFullName(this.props.name);
+        const strength = data.relationships?.[this.props.id!]?.strength ?? 0;
+        const romance = data.relationships?.[this.props.id!]?.romance ?? 0;
 
         let friendship = parseFloat(
             window.prompt(
@@ -158,18 +171,46 @@ export class HouseguestPortrait extends React.Component<PortraitProps, PortraitS
         );
         if (isNaN(romantic)) return;
 
-        let shouldLock = window.prompt(`Should these values stay the same throughout the game? (Y/N)`);
-
+        const shouldLock = window.prompt(`Should these values stay the same throughout the game? (Y/N)`);
         relationshipUpdate$.next({
-            hero: this.props.id!,
-            villain: data.id!,
+            hero: data.id!,
+            villain: this.props.id!,
             strength: friendship,
             romance: romantic,
-            locked: shouldLock === "Y" ? true : false
+            locked: shouldLock?.trim().toUpperCase() === "Y",
         });
     }
 
+    private getDisplayProps(): PortraitProps {
+        const props = this.props;
+        const partnerIdx = props.secretTwin?.twinPartner;
+
+        const twin =
+            props.secretTwin?.isTwin &&
+                partnerIdx != null &&
+                partnerIdx >= 0 &&
+                !props.secretTwin.twinEntryCancelled &&
+                this.state.displayMode !== pregameMode &&
+                activeScreen$.value !== Screens.EditRelationships
+                ? getCast()[partnerIdx]
+                : undefined;
+
+        if (!twin) {
+            return props;
+        }
+
+        return {
+            ...props,
+            name: twin.name,
+            alias: twin.alias,
+            imageURL: twin.imageURL,
+            personality: twin.personality,
+            archetype: twin.archetype,
+        };
+    }
+
     private onClick(): void {
+        const displayProps = this.getDisplayProps();
         const {
             editable,
             targets,
@@ -179,40 +220,55 @@ export class HouseguestPortrait extends React.Component<PortraitProps, PortraitS
             isEvicted,
             housePopularity,
             superiors,
-            name
-        } = this.props;
-
-        const hasZeroTargets = !editable && targets && targets[0] === 0 && targets[1] === 0;
-        const isInvalidState = hasZeroTargets || isNotWellDefined(id) || !relationships;
-        if (isInvalidState) return;
+            name,
+        } = displayProps;
 
         const selectedPlayer = getSelectedPlayer() as SelectedPlayerData | null;
-        const shouldChangeRelationship = editable && isSomeoneElseSelected(selectedPlayer, this.props) && !ignoreSelected;
+        if (selectedPlayer?.id === id) {
+            selectPlayer(null);
+            return;
+        }
 
-        if (shouldChangeRelationship) {
-            this.changeRelationship(selectedPlayer!);
+        const hasZeroTargets = !editable && targets?.[0] === 0 && targets?.[1] === 0;
+        if (hasZeroTargets || isNotWellDefined(id) || !relationships) {
+            selectPlayer(null);
+            return;
+        }
+
+        if (editable && !ignoreSelected && selectedPlayer && isSomeoneElseSelected(selectedPlayer, displayProps)) {
+            this.changeRelationship(selectedPlayer);
             return;
         }
 
         selectPlayer({
             id,
             superiors,
+            relationships,
             name,
-            isEvicted: !!isEvicted,
-            housePopularity: housePopularity || 0,
+            isEvicted: Boolean(isEvicted),
+            housePopularity: housePopularity ?? 0,
         });
     }
 
     public render() {
-        const props = this.props;
-        const Img = getImageClass(props);
-        let subtitle: any[] = [];
-        subtitle = this.state.displayMode.generateSubtitle(this.props, this.state, !!props.detailed);
-        let tribeStyle: any = props.tribe
-            ? { backgroundColor: props.tribe.color, color: textColor(props.tribe.color) }
+        const displayProps = this.getDisplayProps();
+        const Img = getImageClass(displayProps);
+        const selectedPlayer = getSelectedPlayer();
+        const someoneElseSelected = isSomeoneElseSelected(selectedPlayer, displayProps);
+
+        // 2. Read all visual attributes from `displayProfile`
+        const subtitle: JSX.Element[] = this.state.displayMode.generateSubtitle(
+            displayProps,
+            this.state,
+            !!displayProps.detailed
+        );
+
+        let tribeStyle: React.CSSProperties = displayProps.tribe
+            ? { backgroundColor: displayProps.tribe.color, color: textColor(displayProps.tribe.color) }
             : {};
+
         let Portrait = MemoryWallPortrait;
-        if (props.isJury && props.isEvicted) {
+        if (displayProps.isJury && displayProps.isEvicted) {
             Portrait = Jury;
             tribeStyle = {
                 backgroundColor: "#5d5340",
@@ -220,45 +276,53 @@ export class HouseguestPortrait extends React.Component<PortraitProps, PortraitS
                 borderTop: "1px solid #5d5340",
                 borderBottom: "1px solid #5d5340",
             };
-        } else if (props.isEvicted) {
+        } else if (displayProps.isEvicted) {
             Portrait = Evicted;
             tribeStyle = { backgroundColor: "#111111", color: "grey" };
-        } else if (props.editable && isSomeoneElseSelected(getSelectedPlayer(), props)) {
+        } else if (displayProps.editable && someoneElseSelected) {
             Portrait = Editable;
         }
 
-        const firstName = props.name[0];
-        const name = props.showInfo ? (props.alias || firstName) : "";
+        const name = displayProps.alias || displayProps.name?.[0] || "";
+
         const archetype = (
             <Subtitle>
-                {props.personality} {props.archetype}
+                {displayProps.personality} {displayProps.archetype}
             </Subtitle>
-        )
-        const tribe = props.tribe ? (
+        );
+
+        const tribe = displayProps.tribe ? (
             <TribeStyle style={tribeStyle}>
-                <small>{props.tribe.name}</small>
+                <small>{displayProps.tribe.name}</small>
             </TribeStyle>
         ) : undefined;
-        
-        const portraitInfo = props.showInfo ? (
+
+        const portraitInfo = displayProps.showInfo ? (
             <>
                 {tribe}
                 {name}
                 <br />
                 {archetype}
-                <Subtitle>{subtitle}</Subtitle>
+                {(someoneElseSelected || !selectedPlayer) && (<Subtitle>{subtitle}</Subtitle>)}
             </>
         ) : undefined;
-        const imageStyle: any = { height: 100, width: "-moz-available", objectFit: "cover", objectPosition: "top"};
-        if (props.tribe || !props.showInfo) imageStyle["display"] = "block";
+
+        const imageStyle: React.CSSProperties = {
+            height: 100,
+            width: "100%",
+            objectFit: "cover",
+            objectPosition: "top",
+            display: (displayProps.tribe || !displayProps.showInfo) ? "block" : undefined,
+        };
+
         return (
             <Portrait
-                onClick={() => props.showInfo && this.onClick()}
+                onClick={() => displayProps.showInfo && this.onClick()}
                 style={{
-                    backgroundColor: this.controller.backgroundColor(props),
+                    backgroundColor: (displayProps.showInfo ? this.controller.backgroundColor(displayProps) : "#2333A9") ?? "",
                 }}
             >
-                <Img src={props.imageURL} style={imageStyle} />
+                <Img src={displayProps.imageURL} style={imageStyle} />
                 {portraitInfo}
             </Portrait>
         );

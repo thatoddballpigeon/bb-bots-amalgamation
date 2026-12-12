@@ -9,7 +9,6 @@ export function NextEpisodeButton(): JSX.Element {
             <HorizontalLine />
             <button className="button is-primary" onClick={() => {
                 switchSceneRelative(1);
-                selectPlayer(null);
             }}>
                 Continue
             </button>

@@ -57,7 +57,7 @@ export class WeekStartWrapper extends React.Component<WeekStartWrapperProps, Wee
                           };
                       });
 
-            return [<MemoryWall key="memorywall" splits={splits} />, helpText1, helptext2];
+            return [<MemoryWall key="memorywall" showInfo={true} splits={splits} relationships={this.props.gameState.relationships} />, helpText1, helptext2];
         }
         return <AllianceList gameState={this.props.gameState} />;
     }

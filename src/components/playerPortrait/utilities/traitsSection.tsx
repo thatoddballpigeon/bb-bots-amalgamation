@@ -1,6 +1,16 @@
 import "../charCard.scss";
-import React, { useMemo } from "react";
+import React from "react";
 import { CharacterCardProps } from "../characterCard";
+
+// temper: high = composed/calm.
+// d0 warmth
+// d1 loyalty
+// d2 authenticity
+// d3 cooperation
+// d4 composure: +1 calm, -1 volatile
+// d5 ego: +1 narcissist, -1 humble
+// d6 trust
+// d7 intensity: +1 dramatic, -1 low-key
 
 const TRAIT_META = [
     {

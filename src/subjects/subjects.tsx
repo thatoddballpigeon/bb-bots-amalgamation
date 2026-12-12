@@ -12,6 +12,7 @@ import { applyStartingPopularity } from "../utils/popularity";
 export const mainContentStream$ = new BehaviorSubject(<PregameScreen cast={[]} options={{}} />);
 
 export function pushToMainContentStream(content: JSX.Element, tab?: Screens) {
+    selectedPlayer$.next(null);
     tab && activeScreen$.next(tab);
     mainContentStream$.next(content);
 }
@@ -21,10 +22,12 @@ export const episodes$ = new BehaviorSubject<Episode | null>(null);
 // Forcibly switches to an episode. Used when adding a new episode.
 export const switchEpisode$ = new Subject<number>();
 export function newEpisode(episode: Episode | null) {
+    selectedPlayer$.next(null);
     episodes$.next(episode);
 }
 export function switchSceneRelative(n: number) {
     window.scrollTo(0, 0);
+    selectedPlayer$.next(null);
     switchEpisode$.next(n);
 }
 

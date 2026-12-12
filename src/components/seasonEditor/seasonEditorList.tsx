@@ -10,6 +10,7 @@ import { min } from "lodash";
 import { removeFirstNMatching, removeLast1Matching } from "../../utils";
 import { GameState, getHouseguestById } from "../../model/gameState";
 import _ from "lodash";
+import { BattleBack } from "../episode/battleBackEpisode";
 
 const common = `
 padding: 10px;
@@ -64,9 +65,8 @@ const ListItem = ({
             {...provided.draggableProps}
             {...provided.dragHandleProps}
         >
-            <span>{`${item.weekText}${
-                item.episode !== BigBrotherVanilla ? ` | ${getEmoji(item.episode) + item.episode.name}` : ""
-            }`}</span>
+            <span>{`${item.weekText}${item.episode !== BigBrotherVanilla ? ` | ${getEmoji(item.episode) + item.episode.name}` : ""
+                }`}</span>
         </Item>
     );
 };
@@ -197,7 +197,7 @@ export class SeasonEditorList extends React.Component<SeasonEditorListProps, Sea
             this.refreshItems(newItems);
         }
     }
-    
+
     public componentWillUnmount(): void {
         this.subs.forEach((sub) => sub.unsubscribe());
         lastState = this.state;
@@ -205,45 +205,50 @@ export class SeasonEditorList extends React.Component<SeasonEditorListProps, Sea
 
     private refreshItems(newItems: SeasonEditorListItem[], addIndex?: number) {
         const finalItems = [];
-        let week: number = 1;
-        let playerCount: number = this.props.castSize;
-        let i = 0;
-        for (const item of newItems) {
+        let week = 1;
+        let playerCount = this.props.castSize;
+        let eliminatedCount = 0;
+
+        for (const [i, item] of newItems.entries()) {
             const increment = shouldIncrement(newItems, i);
-            const chainable: boolean = !!item.episode.chainable;
-            // FIXME: playerCount !== this.props.castSize // may become invalid when we do battlebacks
-            // because you could have a battleback to maxplayers immediately into a double eviction
-            const isValidChain: boolean = chainable ? playerCount !== this.props.castSize : true;
-            const isValid = item.episode.canPlayWith(playerCount, this.props.finalistSize) && isValidChain;
-            item.weekText = `Episode ${week}: F${playerCount}`;
-            item.isValid = isValid;
-            playerCount -= item.episode.eliminates;
-            // delete all vanilla big brother episodes if player count is below 3
-            if (isValid || item.episode !== BigBrotherVanilla) {
-                finalItems.push(item);
-            }
-            increment && week++;
-            i++;
+            const chainable = Boolean(item.episode.chainable);
+
+            const netEliminated = item.episode.eliminates;
+            const playersNeededToReturn = item.episode.name === "Battle Back" ? 4 : netEliminated < 0 ? Math.abs(netEliminated) : 0;
+            // hardcoded for now
+            const hasEnoughEliminated = eliminatedCount >= playersNeededToReturn;
+
+            const isValidChain = chainable ? i > 0 : true;
+            const isValid = hasEnoughEliminated && isValidChain && item.episode.canPlayWith(playerCount, this.props.finalistSize);
+
+            const updatedItem = {
+                ...item,
+                weekText: `Episode ${week}: F${playerCount}`,
+                isValid,
+            };
+            playerCount -= netEliminated;
+            if (isValid) eliminatedCount += netEliminated;
+            if (isValid || item.episode !== BigBrotherVanilla) finalItems.push(updatedItem);
+            if (increment) week++;
         }
+
         // if we have to add new vanilla episodes b/c we dont have enough to get to F4, add them
         const finalistSize = this.props.finalistSize;
         if (playerCount > finalistSize) {
-            while (playerCount > finalistSize) {
-                week++;
-                const item = {
-                    id: (id++).toString(),
-                    weekText: `Episode ${week || 1}: F${playerCount}`,
-                    episode: BigBrotherVanilla,
-                    isValid: true,
-                };
-                if (addIndex !== undefined) {
-                    finalItems.splice(addIndex, 0, item);
-                } else {
-                    finalItems.unshift(item);
-                }
-                playerCount--;
-            }
+            const extraEpisodesNeeded = Math.ceil(
+                (playerCount - finalistSize) / BigBrotherVanilla.eliminates
+            );
+            const insertAt = addIndex !== undefined ? addIndex : finalItems.length;
+            const paddingEpisodes = Array.from({ length: extraEpisodesNeeded }, () => ({
+                id: (id++).toString(),
+                weekText: "",
+                episode: BigBrotherVanilla,
+                isValid: true,
+            }));
+
+            finalItems.splice(insertAt, 0, ...paddingEpisodes);
             this.refreshItems(finalItems);
+            return;
         }
         _items = _.cloneDeep(finalItems);
         this.setState({ items: finalItems });

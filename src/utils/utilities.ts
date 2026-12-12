@@ -11,22 +11,11 @@ export function hashcode(string: string): number {
     return hash;
 }
 
-export const isNotNull = <T>(item: T | null | undefined): item is T => item !== null && item !== undefined;
+export const verb = (isPlural: boolean, singular: string, plural: string): string => (isPlural ? plural : singular);
 
 export function randomInt(min: number, max: number) { return Math.floor(Math.random() * (max - min + 1)) + min; }
 
-export function findFarthestNumber(array: number[], target: number): number {
-    if (array.length === 0) throw new Error("Array cannot be empty");
-
-    return array.reduce((farthest, current) => {
-        const currentDiff = Math.abs(current - target);
-        const farthestDiff = Math.abs(farthest - target);
-
-        return currentDiff > farthestDiff ? current : farthest;
-    });
-}
-
-
+// very compact method of getting "1st, 2nd, 3rd, etc..."
 export function getOrdinalSuffix(n: number): string {
     const s = ["th", "st", "nd", "rd"];
     const v = Math.abs(n) % 100;
@@ -39,26 +28,6 @@ export function roundTwoDigits(number: number | undefined) {
         return 0;
     }
     return Math.round(number * 100);
-}
-
-export function intersection<T>(setA: Set<T>, setB: Set<T>): Set<T> {
-    const result = new Set<T>();
-    const [smaller, larger] = setA.size < setB.size ? [setA, setB] : [setB, setA];
-    for (const elem of smaller) {
-        if (larger.has(elem)) {
-            result.add(elem);
-        }
-    }
-    return result;
-}
-export function difference<T>(setA: Set<T>, setB: Set<T>): Set<T> {
-    const result = new Set<T>();
-    for (const elem of setA) {
-        if (!setB.has(elem)) {
-            result.add(elem);
-        }
-    }
-    return result;
 }
 
 export function extremeValues(x: number | undefined): number {
@@ -79,13 +48,11 @@ export function average(x: number[]): number {
     return sum / x.length;
 }
 
-export function isWellDefined(x: any): boolean {
-    return !isNotWellDefined(x);
-}
+export const isWellDefined = <T>(item: T): item is NonNullable<T> => {
+    return !isNotWellDefined(item);
+};
 
-export function isNotWellDefined(x: any): x is null | undefined {
-    return x === null || x === undefined;
-}
+export const isNotWellDefined = <T>(item: T | null | undefined): item is null | undefined => item === null || item === undefined;
 
 function dot(x: number[], y: number[]) {
     if (x.length !== y.length)
@@ -113,7 +80,7 @@ export function linear_transform(
     output_end: number
 ) {
     if (input_end === input_start) {
-        return output_start; 
+        return output_start;
     }
     return ((x - input_start) / (input_end - input_start)) * (output_end - output_start) + output_start;
 }
@@ -172,14 +139,34 @@ export function randomObjectKey<T extends object>(obj: T): keyof T {
     return keys[randomIndex];
 }
 
-export function randomArrayIndex(array: any[]): number {
-    return Math.floor(Math.random() * array.length);
+export const pickRandom = <T>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+export const pickWeighted = (entries: Array<[number, string]>): string => {
+    const valid = entries.filter(([w]) => w > 0);
+    const total = valid.reduce((sum, [w]) => sum + w, 0);
+    if (total <= 0) return "";
+    let roll = Math.random() * total;
+    for (const [weight, text] of valid) {
+        roll -= weight;
+        if (roll <= 0) return text;
+    }
+    return valid[valid.length - 1][1];
+}
+
+export function weightedAvg(pairs: [number, number][]): number {
+    let sum = 0;
+    let totalWeight = 0;
+    for (const [val, w] of pairs) {
+        sum += val * w;
+        totalWeight += Math.abs(w);
+    }
+    return totalWeight === 0 ? 0 : sum / totalWeight;
 }
 
 export function is2DArray<T>(value: unknown): value is T[][] {
     return (
-    Array.isArray(value) && 
-    value.length > 0 && 
-    value.every(row => Array.isArray(row))
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(row => Array.isArray(row))
     );
 }

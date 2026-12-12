@@ -2,7 +2,6 @@ import {
     GameState,
     Houseguest,
     MutableGameState,
-    hgPreferredName,
     getHouseguestById,
 } from "../../../model";
 import { Scene } from "./scene";
@@ -11,14 +10,12 @@ import { NextEpisodeButton } from "../../nextEpisodeButton/nextEpisodeButton";
 import React from "react";
 import { CenteredBold } from "../../layout/centered";
 import { listNames } from "../../../utils/listStrings";
-import { HorizontalLine } from "../../layout/line";
 import { Veto } from "../veto/veto";
 
 interface CompetitionResultsSceneOptions {
     compType: string;
     veto?: Veto;
     customTitle?: string;
-    doubleEviction?: boolean;
     bottomText?: string;
 }
 
@@ -29,8 +26,12 @@ export function generateCompetitionResultsScene(
 ): [GameState, Scene, Houseguest[]] {
     const newGameState = new MutableGameState(initialGameState);
 
+    compWinners = compWinners.map((winner) => {
+        return getHouseguestById(newGameState, winner.id);
+    });
+
     const isHohComp = options.compType === "HoH";
-    const names = listNames(compWinners.map((win) => hgPreferredName(win)));
+    const names = listNames(compWinners.map((win) => win.preferredName(newGameState)));
 
     const veto = options.veto;
     let vetoEmoji: string = "";

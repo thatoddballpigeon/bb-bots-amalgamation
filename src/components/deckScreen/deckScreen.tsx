@@ -63,6 +63,7 @@ async function randomImageFromFolder(folder: string) {
 
 async function submitCasts(casts: Set<string>): Promise<void> {
     if (!casts?.size) return;
+    console.time("Loading Cast")
     try {
         const defaultPersonality = PERSONALITIES[0].name;
         const defaultArchetype = ARCHETYPES[0].name;
@@ -93,6 +94,7 @@ async function submitCasts(casts: Set<string>): Promise<void> {
                         age: randomInt(18, 80),
                         hometown: "",
                         occupation: "",
+                        quote: "",
                         personality: defaultPersonality,
                         archetype: defaultArchetype,
                         stats: newStatsMap(),
@@ -109,7 +111,9 @@ async function submitCasts(casts: Set<string>): Promise<void> {
                 return [];
             }
         });
+        console.time('network')
         const results = await Promise.all(castPromises);
+        console.timeEnd('network')
         const playerProfiles: PlayerProfile[] = results.flat();
         if (playerProfiles.length === 0) {
             console.warn("No player profiles were successfully created.");
@@ -119,6 +123,8 @@ async function submitCasts(casts: Set<string>): Promise<void> {
     } catch (error) {
         console.error("Failed to process cast submission:", error);
     }
+        console.timeEnd("Loading Cast")
+
 }
 
 function Deck(props: { deck: string; selected: boolean }): JSX.Element {

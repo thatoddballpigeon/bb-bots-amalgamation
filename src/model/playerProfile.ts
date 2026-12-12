@@ -31,8 +31,10 @@ export class PlayerProfile {
     public occupation: string = "";
     public personality: string = "Balanced";
     public archetype: string = "Blank Slate";
+    public quote: string = "";
     // Stats range from 1 to 10
     public stats: StatsMap = newStatsMap();
+    // Traits range from -1 to 1
     public traits: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
 
     public disableShowmances: boolean = false;

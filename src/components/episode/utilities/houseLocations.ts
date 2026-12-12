@@ -14,7 +14,7 @@ const LOCATIONS = {
     bathroom: bathroom,
     bedroom: bedroom,
     diaryroom: diaryRoom,
-    headofhouseholdroom: hohRoom,
+    hohroom: hohRoom,
     kitchen: kitchen,
     livingroom: livingRoom,
     lounge: lounge,

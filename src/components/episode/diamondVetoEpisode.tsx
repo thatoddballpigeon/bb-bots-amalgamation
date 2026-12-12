@@ -11,6 +11,7 @@ export const DiamondVetoEpisode: EpisodeType = {
     emoji: "💎",
     name: "Diamond Power of Veto",
     description: "The veto winner has the right to name a replacement nominee.",
+    advancesWeek: true,
     generate,
 };
 

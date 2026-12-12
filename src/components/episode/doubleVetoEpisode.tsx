@@ -9,6 +9,7 @@ export const DoubleVeto: EpisodeType = {
     emoji: "💍💍",
     name: "Double Power of Veto",
     description: "A week with two Power of Veto winners.",
+    advancesWeek: true,
     generate: generateDoubleVeto,
 };
 

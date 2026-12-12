@@ -24,9 +24,9 @@ const BoxBodyArea = styled.div`
 const BoxOverlay = styled.div`
     box-shadow: ${({ theme }: { theme: ColorTheme }) =>
         theme.name === "light" ? "0 2px 3px rgba(10, 10, 10, 0.1), 0 0 0 1px rgba(10, 10, 10, 0.1)" : ""};
-    margin-left: 3px;
-    margin-right: 3px;
-    margin-bottom: 3px;
+    padding: 14px 18px;
+    overflow: hidden;
+    margin: 0 3px 12px 3px;
     border-style: solid;
     border-width: 2px;
     border-radius: 6px;
@@ -53,7 +53,7 @@ const BoxHouseEvent = styled.div`
     background-size: cover;
     background-position: center;
     border-radius: 10px;
-    border: ${({ theme }: { theme: ColorTheme }) => 
+    border: ${({ theme }: { theme: ColorTheme }) =>
         `2px solid ${theme.overlayBorder}`};
     position: relative;
 `;
@@ -100,7 +100,7 @@ const EventText = styled.p`
 // competitions
 const BoxCompetition = styled.div`
     background: ${({ theme }: { theme: ColorTheme }) => theme.overlay};
-    border: ${({ theme }: { theme: ColorTheme }) => 
+    border: ${({ theme }: { theme: ColorTheme }) =>
         `2px solid ${theme.overlayBorder}`};
     border-radius: 10px;
     padding: 22px 24px;
@@ -113,7 +113,7 @@ const StatCompetition = styled.div<StatCompetitionProps>`
     gap: 6px;
     padding: 4px 12px;
     background: ${({ bg }) => bg};
-    border: ${({ border }) => 
+    border: ${({ border }) =>
         `2px solid ${border}`};
     border-radius: 4px;
     margin-bottom: 14px;

@@ -1,9 +1,9 @@
 import React from "react";
-import { PlayerProfile } from "../../model";
+import { GameState, PlayerProfile } from "../../model";
 import { MemoryWall } from "../memoryWall";
 import { HasText } from "../layout/text";
-import { popularityMode } from "../../model/portraitDisplayMode";
-import { cast$, displayMode$, pushToMainContentStream, switchSceneRelative } from "../../subjects/subjects";
+import { popularityMode, pregameMode } from "../../model/portraitDisplayMode";
+import { cast$, displayMode$, getCast, newEpisode, pushToMainContentStream, season$, switchSceneRelative } from "../../subjects/subjects";
 import { selectedColor } from "../playerPortrait/houseguestPortraitController";
 import { Screens, TopbarLink } from "../topbar/topBar";
 import { SeasonEditorPage } from "../seasonEditor/seasonEditorPage";
@@ -13,7 +13,9 @@ import { DeckScreen } from "../deckScreen/deckScreen";
 import { EditRelationshipsScreen, getProfiles } from "../editRelationshipsScreen/editRelationshipScreen";
 import { Tribe } from "../../model/tribe";
 import { selectPlayer } from "../playerPortrait/selectedPortrait";
-import { Relationship, Relationships } from "../../utils";
+import { Relationships } from "../../utils";
+import { getEpisodeLibrary } from "../seasonEditor/getEpisodeLibrary";
+import { PregameEpisode } from "../episode/pregameEpisode";
 
 interface PregameScreenOptions {
     initialTribes?: Tribe[];
@@ -33,8 +35,8 @@ export class PregameScreen extends React.Component<PregameScreenProps, PregameSc
     }
 
     public componentDidMount() {
-        displayMode$.next(popularityMode);
         selectPlayer(null);
+        displayMode$.next(pregameMode);
         this.setState({ ...cast$.value.options });
     }
 
@@ -105,7 +107,8 @@ export class PregameScreen extends React.Component<PregameScreenProps, PregameSc
                     ) : (
                         <button
                             className="button is-primary"
-                            onClick={() =>
+                            onClick={() => {
+                                displayMode$.next(popularityMode);
                                 pushToMainContentStream(
                                     <EditRelationshipsScreen
                                         profiles={props.cast}
@@ -115,7 +118,7 @@ export class PregameScreen extends React.Component<PregameScreenProps, PregameSc
                                     />,
                                     Screens.EditRelationships
                                 )
-                            }
+                            }}
                         >
                             {`Edit Relationships${initialTribes?.length ? " / Teams" : ""}`}
                         </button>
@@ -125,3 +128,33 @@ export class PregameScreen extends React.Component<PregameScreenProps, PregameSc
         );
     }
 }
+
+export const startPregame = (
+    jury: number,
+    finalists: number,
+    hohPlaysVeto: boolean,
+    castOverride?: PlayerProfile[]
+): void => {
+    season$.next(getEpisodeLibrary());
+    displayMode$.next(pregameMode);
+    selectPlayer(null);
+
+    newEpisode(null);
+
+    const currentCast = castOverride ?? getCast();
+    const episode = new PregameEpisode(
+        new GameState({
+            players: currentCast,
+            jury,
+            finalists,
+            hohPlaysVeto,
+        })
+    );
+
+    newEpisode(episode);
+    pushToMainContentStream(
+        <PregameScreen key={crypto.randomUUID()} cast={currentCast} options={cast$.getValue().options} />,
+        Screens.Ingame
+    );
+};
+

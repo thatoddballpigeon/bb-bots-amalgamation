@@ -1,15 +1,30 @@
 import { Episode, EpisodeType } from "../episode/episodes";
-import { BigBrotherVanilla } from "../episode/bigBrotherEpisode";
 import { shuffle, sum } from "lodash";
 import { EpisodeLibrary } from "../../model/season";
-import { GameState, getHouseguestById, MutableGameState } from "../../model/gameState";
+import { GameState, getHouseguestById, MutableGameState, nonEvictedHouseguests } from "../../model/gameState";
 import { getTeamsListContents } from "./teamsAdderList";
 import { EndTeamVote, TeamVote } from "../../model/logging/voteType";
 import { hasLogBeenModified } from "../../model/logging/episodeLog";
 import { TeamAdderProps } from "./teamsAdder";
 import { _items, deleteTeams, _castSize } from "./seasonEditorList";
-import { isNotWellDefined } from "../../utils";
+import { isWellDefined } from "../../utils";
 import _ from "lodash";
+import { Scene } from "../episode/scenes/scene";
+import { generateTwinTwistScene } from "../episode/scenes/twinTwistScene";
+
+let nextTwistGroupId = 1;
+
+const applyTwinTwist = (ep: Episode): Episode => {
+    const [postTwistState, twinTwistScene] = generateTwinTwist(ep.gameState);
+    if (!twinTwistScene) return ep;
+    return new Episode({
+        ...ep,
+        gameState: new GameState(postTwistState),
+        initialGamestate: ep.initialGameState,
+        scenes: [...ep.scenes, twinTwistScene],
+        type: ep.type,
+    });
+};
 
 export function getEpisodeLibrary(): EpisodeLibrary {
     const generate = (_: any) => {
@@ -19,84 +34,103 @@ export function getEpisodeLibrary(): EpisodeLibrary {
     const teamListContents = getTeamsListContents();
     // generate teams
     let finalX = _castSize;
-    const teamIdtoFinalX = new Map<number, number>();
-    const _mappedItems = _.cloneDeep(_items).map((item) => {
-        if (item.episode.teamsLookupId !== undefined) {
-            // if a team ends when it starts, don't use it FIXME: this will break 10000% when returnees happen
-            // eslint-disable-next-line
-            if (parseInt(teamListContents[item.episode.teamsLookupId!].endsWhen) === finalX) return;
-            teamIdtoFinalX.set(item.episode.teamsLookupId, finalX);
+    // get both final houseguest num AND the timeline index
+    const teamIdToStartInfo = new Map<number, { index: number; finalX: number }>();
+    const mappedItems = _items.filter(isWellDefined).map((item, idx) => {
+        const clonedItem = { ...item };
+
+        if (clonedItem.episode.teamsLookupId !== undefined) {
+            const lookupId = clonedItem.episode.teamsLookupId;
+
+            // Only skip if endsWhen === finalX AND there are no returnee episodes after this point
+            // (Or simply let the end-team pass below decide if a valid future end point exists)
+            teamIdToStartInfo.set(lookupId, { index: idx, finalX });
+
             const dynamicEpisodeType = {
                 canPlayWith: (n: number, finalists: number) => n > finalists,
                 finalistOffset: 0,
                 eliminates: 0,
                 pseudo: true,
                 emoji: "🎌",
-                teamsLookupId: item.episode.teamsLookupId,
+                teamsLookupId: lookupId,
             };
-            item.episode = {
-                ...dynamicEpisodeType,
-                generate: (initialGamestate: GameState) => {
-                    let currentGameState = new MutableGameState(initialGamestate);
-                    const teams = Object.values(teamListContents[item.episode.teamsLookupId!].Teams);
-                    const setOfTribeIds = new Set(teams.map((team) => team.tribeId));
-                    const nonEvictedHouseguests: number[] = shuffle(
-                        Array.from(currentGameState.nonEvictedHouseguests)
-                    );
-                    // if we are in a log that has been modified, increment log index to make a new one for teams //
-                    const logWasModified = hasLogBeenModified(currentGameState.currentLog);
-                    // if the log was modified, jump to a new one for teams //
-                    logWasModified && currentGameState.incrementLogIndex();
+            const teamStartGenerate = (initialGamestate: GameState) => {
+                let currentGameState = new MutableGameState(initialGamestate);
+                const teams = Object.values(teamListContents[lookupId].Teams);
+                const setOfTribeIds = new Set(teams.map((team) => team.tribeId));
+                const nonEvictedHouseguests: number[] = shuffle(
+                    Array.from(currentGameState.nonEvictedHouseguests)
+                );
 
-                    // now assign them to teams using the modulo operator
-                    nonEvictedHouseguests.forEach((hgid, i) => {
-                        const hg = getHouseguestById(currentGameState, hgid);
-                        const team = teams[i % teams.length];
-                        const hgTribeId = hg.tribe?.tribeId;
-                        // assign the team IF hg has no tribe, or hg has a tribe not in the set of tribe ids//
-                        if (hgTribeId === undefined || !setOfTribeIds.has(hgTribeId)) hg.tribe = team;
-                        currentGameState.currentLog.votes[hg.id] = new TeamVote(
-                            hg.tribe?.color || team.color
-                        );
-                    });
-                    currentGameState.currentLog.pseudo = true;
-                    // if the log was not modified earlier, make a new one so we will have something to write to
-                    // for the upcoming episode
-                    !logWasModified && currentGameState.incrementLogIndex();
-                    // add all the teams as team votes
-                    return new Episode({
-                        gameState: new GameState(currentGameState),
-                        initialGamestate: new GameState(currentGameState),
-                        scenes: [],
-                        type: {
-                            ...dynamicEpisodeType,
-                            generate,
-                        },
-                    });
-                },
+                const logWasModified = hasLogBeenModified(currentGameState.currentLog);
+                logWasModified && currentGameState.incrementLogIndex();
+
+                nonEvictedHouseguests.forEach((hgid, i) => {
+                    const hg = getHouseguestById(currentGameState, hgid);
+                    const team = teams[i % teams.length];
+                    const hgTribeId = hg.tribe?.tribeId;
+                    if (hgTribeId === undefined || !setOfTribeIds.has(hgTribeId)) {
+                        hg.tribe = team;
+                    }
+                    currentGameState.currentLog.votes[hg.id] = new TeamVote(
+                        hg.tribe?.color || team.color
+                    );
+                });
+
+                currentGameState.currentLog.pseudo = true;
+                !logWasModified && currentGameState.incrementLogIndex();
+
+                return new Episode({
+                    gameState: new GameState(currentGameState),
+                    initialGamestate: new GameState(currentGameState),
+                    scenes: [],
+                    type: {
+                        ...dynamicEpisodeType,
+                        generate: teamStartGenerate,
+                    },
+                });
+            };
+
+            clonedItem.episode = {
+                ...dynamicEpisodeType,
+                generate: teamStartGenerate,
             };
         }
-        finalX -= item.episode.eliminates;
-        return item;
+        finalX -= clonedItem.episode.eliminates;
+        return clonedItem;
     });
-
     // typescript is retarded so it is unable to realize that i am REMOVING the undefined items in this filter statement
-    const mappedItems: any[] = _mappedItems.filter((item) => !isNotWellDefined(item));
+
+    // typed this as it SHOULD have been because any is not typescript-compliant. mostlys
     // FIXME: 3 is a magic number because you can't have twists after F4
     // this may need to change in the future if we add final 3 endgames
     const totalPlayers = sum(mappedItems.map((item) => item.episode.eliminates)) + 3;
 
     Object.values(teamListContents).forEach((item: TeamAdderProps) => {
         const endsAt: number = parseInt(item.endsWhen);
-        const startsAt = teamIdtoFinalX.get(item.id)!;
-        // find startsAt, and if endsAt was before startsAt, don't bother ending
-        if (endsAt >= startsAt) return;
-        // similarly, if there is another team phase between startsAt and endsAt, also don't bother
-        // FIXME: this will break SO HARD when we do returnees
+        if (endsAt < 3) return;
+
+        const startInfo = teamIdToStartInfo.get(item.id);
+        if (!startInfo) return;
+
+        // where the team phase actually starts
+        let i = startInfo.index + 1;
+        let playersRemaining = startInfo.finalX;
+
+        while (i < mappedItems.length && endsAt < playersRemaining) {
+            playersRemaining -= mappedItems[i].episode.eliminates;
+            i++;
+        }
+
+        // If we reached the end of the season without hitting endsAt, don't insert an end-team episode
+        // (This also handles the "ends when it starts" case if endsAt >= startInfo.finalX and no returnee brings it back)
+        if (i >= mappedItems.length || playersRemaining > endsAt) return;
+
+        // Check if another team phase starts between startInfo.index and the planned end index `i`
         let invalid = false;
-        teamIdtoFinalX.forEach((finalX, teamId) => {
+        teamIdToStartInfo.forEach((otherStart, teamId) => {
             if (invalid) return;
-            if (teamId !== item.id && startsAt > finalX && endsAt < finalX) {
+            if (teamId !== item.id && otherStart.index > startInfo.index && otherStart.index < i) {
                 invalid = true;
             }
         });
@@ -142,15 +176,15 @@ export function getEpisodeLibrary(): EpisodeLibrary {
                 });
             },
         };
-        if (endsAt < 3) return; // no point in ending teams that never end
-        let i = 0;
-        let playersRemaining = totalPlayers;
-        while (endsAt < playersRemaining && endsAt > 3) {
-            playersRemaining -= mappedItems[i].episode.eliminates;
-            i++;
-        }
+
         mappedItems.splice(i, 0, { episode: endTeamsEpisodeType });
+
+        // Shift stored start indices for any team phases located at or after the splice point
+        teamIdToStartInfo.forEach((info) => {
+            if (info.index >= i) info.index += 1;
+        });
     });
+
     //////////// all the crap above this is just for teams. /////////////
 
     let previousItem: EpisodeType | undefined = undefined;
@@ -165,9 +199,11 @@ export function getEpisodeLibrary(): EpisodeLibrary {
             const pseudoItem = previousItem;
             const newItem = item.episode;
             const common = {
+                ...newItem,
                 splitFunction: newItem.splitFunction,
                 canPlayWith: () => true,
                 eliminates: pseudoItem.eliminates + newItem.eliminates,
+                advancesWeek: pseudoItem.advancesWeek || newItem.advancesWeek,
                 emoji: `${pseudoItem.emoji} ${newItem.emoji}`,
             };
             item.episode = {
@@ -175,24 +211,34 @@ export function getEpisodeLibrary(): EpisodeLibrary {
                 chainable: !!newItem.chainable,
                 generate: (initialGamestate: GameState) => {
                     const firstEpisode = pseudoItem.generate(initialGamestate);
+                    // Mark every scene coming from the twist/pseudo episode
+                    firstEpisode.scenes.forEach((s) => {
+                        s.isTwist = true;
+                    });
+
                     const secondEpisode = newItem.generate(firstEpisode.gameState);
+
                     return new Episode({
-                        gameState: new GameState(secondEpisode.gameState),
-                        initialGamestate: new GameState(firstEpisode.gameState),
-                        scenes: secondEpisode.scenes,
-                        type: {
-                            ...newItem,
-                            ...common,
-                            generate,
-                        },
+                        ...secondEpisode,
+                        scenes: [...firstEpisode.scenes, ...secondEpisode.scenes],
+                        type: { ...newItem, ...common, generate },
                     });
                 },
             };
             previousItem = undefined;
         }
+
         // if not chainable, push to newItems
         if (!item.episode.chainable) {
-            episodes.push(item.episode);
+            const currentEp = item.episode;
+            const baseGenerate = currentEp.generate;
+            episodes.push({
+                ...currentEp,
+                generate: (initialGamestate: GameState) => {
+                    const generated = baseGenerate(initialGamestate);
+                    return applyTwinTwist(generated);
+                },
+            });
         } else {
             // if chainable, merge most recent newItems item
             const oldEpisode = episodes[episodes.length - 1];
@@ -200,43 +246,81 @@ export function getEpisodeLibrary(): EpisodeLibrary {
             const dynamicEpisodeType = {
                 arrowsDisabled: oldEpisode.arrowsDisabled || newEpisode.arrowsDisabled,
                 canPlayWith: () => true,
-                finalistOffset: 0,
                 splitFunction: oldEpisode.splitFunction,
                 eliminates: oldEpisode.eliminates + newEpisode.eliminates,
+                advancesWeek: oldEpisode.advancesWeek || newEpisode.advancesWeek,
                 hideViewsBar: oldEpisode.hideViewsBar || newEpisode.hideViewsBar,
                 emoji: `${oldEpisode.emoji} ${newEpisode.emoji}`,
             };
-            const newItem: EpisodeType = {
-                ...dynamicEpisodeType,
-                generate: (initialGamestate) => {
-                    const firstEpisode = oldEpisode.generate(initialGamestate);
-                    const secondEpisode = newEpisode.generate(firstEpisode.gameState);
-                    const finalGameState = new GameState(secondEpisode.gameState);
-                    finalGameState.split = []; // FIXME: to prevent persistent split houses from breaking, chainable episodes reset splits
-                    return new Episode({
-                        gameState: finalGameState,
-                        // extremely important: pseudo stuff like teams happens in the initial gamestate
-                        initialGamestate: firstEpisode.initialGameState,
-                        scenes: firstEpisode.scenes.concat(secondEpisode.scenes),
-                        type: {
-                            ...dynamicEpisodeType,
-                            generate,
-                        },
+            const mergedGenerate = (initialGamestate: GameState) => {
+                const firstEpisode = oldEpisode.generate(initialGamestate);
+                let secondEpisode = newEpisode.generate(firstEpisode.gameState);
+
+                const groupId = nextTwistGroupId++;
+                const label = [newEpisode.emoji, newEpisode.name].filter(isWellDefined).join(" ") || "Twist";
+
+                secondEpisode.scenes.forEach((s) => {
+                    s.isTwist = true;
+                    s.twistGroupId = groupId;
+                    s.twistName = label;
+                });
+
+                if (newEpisode.advancesWeek) {
+                    const next = new MutableGameState(secondEpisode.gameState);
+                    next.week++;
+                    secondEpisode = new Episode({
+                        ...secondEpisode,
+                        gameState: new GameState(next),
+                        initialGamestate: secondEpisode.initialGameState,
+                        scenes: secondEpisode.scenes,
+                        type: secondEpisode.type,
                     });
-                },
+                    secondEpisode = applyTwinTwist(secondEpisode);
+                }
+
+                secondEpisode.gameState.currentInfo.episodeTypes.push(newEpisode);
+                const finalGameState = new GameState(secondEpisode.gameState);
+                finalGameState.split = [];
+
+                return new Episode({
+                    gameState: finalGameState,
+                    initialGamestate: firstEpisode.initialGameState,
+                    scenes: firstEpisode.scenes.concat(secondEpisode.scenes),
+                    type: {
+                        ...dynamicEpisodeType,
+                        advancesWeek: oldEpisode.advancesWeek || newEpisode.advancesWeek,
+                        generate: mergedGenerate,
+                    },
+                });
             };
-            episodes[episodes.length - 1] = newItem;
-            previousItem = newItem;
+            episodes[episodes.length - 1] = {
+                ...dynamicEpisodeType,
+                generate: mergedGenerate,
+            };
         }
+    }
+    const result: EpisodeLibrary = {
+        0: episodes,
+    };
+    return result;
+}
+
+export function generateTwinTwist(gameState: GameState): [GameState, Scene | null] {
+    let newGameState = new MutableGameState(gameState);
+    const pendingTwins = nonEvictedHouseguests(newGameState).filter((c) => {
+        const secretTwin = c.secretTwin;
+        return (
+            secretTwin.isTwin &&
+            !secretTwin.isPrimaryTwin &&
+            !secretTwin.twinEntryCancelled &&
+            newGameState.week >= (secretTwin.twinEntryEpisode ?? 5)
+        );
+    });
+
+    let scene: Scene | null = null;
+    if (pendingTwins.length > 0) {
+        [newGameState, scene] = generateTwinTwistScene(newGameState, pendingTwins);
     }
 
-    const result: EpisodeLibrary = {};
-    let playersRemaining = _castSize;
-    for (const episode of episodes) {
-        if (episode !== BigBrotherVanilla) {
-            result[playersRemaining] = episode;
-        }
-        playersRemaining -= episode.eliminates;
-    }
-    return result;
+    return [new GameState(newGameState), scene];
 }

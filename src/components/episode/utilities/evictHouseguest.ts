@@ -5,25 +5,42 @@ import {
     nonEvictedHouseguests,
     calculatePopularity,
     getHouseguestById,
-    getJurors,
     inJury,
     MutableGameState,
     getNonEvictedSplitMembers,
 } from "../../../model";
-import { average, roundTwoDigits } from "../../../utils";
 import { pHeroWinsTheFinale } from "../../../utils/ai/aiUtils";
 import { classifyRelationship, RelationshipType } from "../../../utils/ai/classifyRelationship";
 
-export function evictHouseguest(gameState: MutableGameState, id: number): GameState {
+export function evictHouseguest(
+    gameState: MutableGameState,
+    id: number
+) {
     const evictee = getHouseguestById(gameState, id);
-    if (gameState.currentLog) gameState.currentLog.evicted.push(evictee.id);
+    const wasHidden = evictee.isHidden;
     evictee.isEvicted = true;
-    evictee.isNominated = false;
-    if (gameState.remainingPlayers - gameState.finalFinalistsSize() <= gameState.finalJurySize()) {
-        evictee.isJury = true;
-    }
-    gameState.nonEvictedHouseguests.delete(evictee.id);
+    evictee.isHidden = false;
+    evictee.nominee.isNominated = false;
+
+    if (gameState.currentLog) gameState.currentLog.evicted.push(evictee.id);
     gameState.remainingPlayers--;
+    if (!wasHidden && gameState.remainingPlayers - gameState.finalFinalistsSize() <= gameState.finalJurySize()) evictee.isJury = true;
+    gameState.nonEvictedHouseguests.delete(evictee.id);
+
+    const partner = gameState.houseguests
+        .filter((hg) => hg.id !== evictee.id)
+        .find(
+            (hg) =>
+                (hg.secretTwin.isTwin && hg.secretTwin.twinPartner === evictee.id) ||
+                (evictee.secretTwin.isTwin && evictee.secretTwin.twinPartner === hg.id)
+        );
+    if (partner && !partner.isEvicted) {
+        const holder = evictee.secretTwin.isTwin ? evictee : partner;
+        if (!holder.secretTwin.twinEntryCancelled && partner.isHidden) {
+            holder.secretTwin.twinEntryCancelled = true;
+            gameState = evictHouseguest(gameState, partner.id);
+        }
+    }
     refreshHgStats(gameState, gameState.split);
     return gameState;
 }
@@ -34,7 +51,7 @@ export function refreshHgStats(
     updateDelta: boolean = false
 ) {
     if (inJury(gameState)) {
-        if (getJurors(gameState).length === 0) populateSuperiors(gameState);
+        populateSuperiors(gameState);
         updatePowerRankings(nonEvictedHouseguests(gameState));
     }
 
@@ -63,12 +80,24 @@ function populateSuperiors(gameState: GameState) {
 }
 
 function updatePowerRankings(houseguests: Houseguest[]) {
-    houseguests.forEach((hg) => {
-        let superiors: { [id: number]: number } = { ...hg.superiors };
-        const nonEvictedHouseguests: Set<number> = new Set<number>(houseguests.map((h) => h.id));
-        superiors = _.filter(superiors, (_, id) => nonEvictedHouseguests.has(parseInt(id)));
-        hg.powerRanking = average(Object.values(superiors));
-    });
+    const activeIds = new Set<number>();
+    for (const h of houseguests) activeIds.add(h.id);
+    for (const hg of houseguests) {
+        let sum = 0;
+        let count = 0;
+        for (const idStr in hg.superiors) {
+            if (activeIds.has(Number(idStr))) {
+                sum += hg.superiors[idStr];
+                count++;
+            }
+        }
+        hg.powerRanking =
+            houseguests.length <= 1
+                ? 1
+                : count > 0
+                    ? sum / count
+                    : 0.5;
+    }
 }
 
 function updatePopularity(gameState: GameState, houseguests: Houseguest[], updateDelta: boolean = false) {
@@ -76,29 +105,57 @@ function updatePopularity(gameState: GameState, houseguests: Houseguest[], updat
         hg.targetingMe = 0;
         const result = calculatePopularity(gameState, hg, houseguests);
         if (updateDelta)
-            hg.deltaPopularity = (roundTwoDigits(result) - roundTwoDigits(hg.previousPopularity)) / 100;
+            hg.deltaPopularity = result - hg.previousPopularity;
         hg.housePopularity = result;
     });
 }
 
 function updateFriendCounts(houseguests: Houseguest[], gameState: GameState) {
-    houseguests.forEach((hero: Houseguest) => {
+    const allRelationships = gameState.relationships;
+
+    for (let i = 0; i < houseguests.length; i++) {
+        houseguests[i].targetingMe = 0;
+    }
+
+    for (let i = 0; i < houseguests.length; i++) {
+        const hero = houseguests[i];
+        const heroRels = allRelationships[hero.id];
         let friends = 0;
         let enemies = 0;
-        houseguests.forEach((villain) => {
-            if (hero.id === villain.id) return;
-            const type = classifyRelationship(
-                hero.housePopularity,
-                villain.housePopularity,
-                hero.relationshipWith(gameState, villain)
-            );
+
+        let firstTarget: Houseguest | null = null;
+        let secondTarget: Houseguest | null = null;
+        let firstScore = Infinity;
+        let secondScore = Infinity;
+
+        for (let j = 0; j < houseguests.length; j++) {
+            if (i === j) continue;
+
+            const other = houseguests[j];
+            const relationship = heroRels[other.id];
+            const strength = relationship?.strength ?? 0;
+
+            const type = classifyRelationship(relationship);
             if (type === RelationshipType.Friend) {
                 friends++;
             } else if (type === RelationshipType.Enemy) {
                 enemies++;
             }
-        });
+
+            if (strength < firstScore) {
+                secondScore = firstScore;
+                secondTarget = firstTarget;
+                firstScore = strength;
+                firstTarget = other;
+            } else if (strength < secondScore) {
+                secondScore = strength;
+                secondTarget = other;
+            }
+        }
+
         hero.friends = friends;
         hero.enemies = enemies;
-    });
+        if (firstTarget) firstTarget.targetingMe++;
+        if (secondTarget) secondTarget.targetingMe++;
+    }
 }

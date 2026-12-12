@@ -10,7 +10,7 @@ export const CCCardInfo = React.memo(function CCCardInfo({
     index,
     handlers
 }: CharacterCardProps): JSX.Element {
-    const { name, alias, gender, age, hometown, occupation } = player;
+    const { name, alias, gender, age, hometown, occupation, quote } = player;
     const firstName = name[0] || "";
     const surname = name[1] || "";
     const lastName = name[2] || "";
@@ -115,6 +115,20 @@ export const CCCardInfo = React.memo(function CCCardInfo({
                         type="text"
                         placeholder="Occupation"
                         value={occupation}
+                        onClick={handleStopPropagation}
+                        onChange={onStringChange}
+                    />
+                </div>
+            </div>
+            <div className="cc-row cc-margin-top">
+                <div className="cc-flex-1">
+                    <input
+                        className="cc-name-input cc-width"
+                        data-id={id}
+                        data-key="quote"
+                        type="text"
+                        placeholder="Strategy Quote"
+                        value={quote}
                         onClick={handleStopPropagation}
                         onChange={onStringChange}
                     />

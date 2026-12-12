@@ -1,285 +1,243 @@
-import { every } from "lodash";
 import { Houseguest, GameState, excludeHouseguests, getHouseguestById, nonEvictedHouseguestsSplit, calculatePopularity, nonEvictedHouseguests, calculateThreatScore } from "../../../model";
-import { backdoorNPlayers, HouseguestWithLogic, NumberWithLogic, voteTargetScore } from "../../../utils/ai/aiApi";
-import { TargetStrategy } from "../../../utils/ai/targets";
-import { isAllied } from "../../../utils/alliances";
-import { getRelationshipStrength } from "../../../utils";
+import { HouseguestsWithLogic } from "../../../utils/ai/aiApi";
 import { applyEventPopularity } from "../utilities/houseEventFactory";
-import { generateVetoReason } from "../utilities/nominationReasons";
+import { generateVetoReason } from "../../../utils/ai/generateExcuse";
+import { listNames } from "../../../utils/listStrings";
+import { areShowmanced, isAllied } from "../../../utils/alliances";
+import { getRelationshipStrength, randomInt } from "../../../utils";
 
 export interface Veto {
     name: string;
     emoji: string;
-    use: (
+    execute: (
         hero: Houseguest,
         nominees: Houseguest[],
         gameState: GameState,
         HoH: number,
-        optionals: VetoOptionals
-    ) => HouseguestWithLogic;
+        optionals: VetoOptionals,
+        config: VetoConfig
+    ) => HouseguestsWithLogic;
 }
 
-export const GoldenVeto: Veto = {
-    name: "Golden Power of Veto",
-    emoji: "",
-    use: useGoldenVeto,
-};
-
-export const DiamondVeto: Veto = {
-    name: "Diamond Power of Veto",
-    emoji: "💎",
-    use: useDiamondVeto,
-};
-
-export const SpotlightVeto: Veto = {
-    name: "Spotlight Power of Veto",
-    emoji: "🔦",
-    use: useSpotlightVeto,
-};
-
-export const BoomerangVeto: Veto = {
-    name: "Boomerang Power of Veto",
-    emoji: "🪃",
-    use: useBoomerangVeto,
-};
-
-// only works for 2 nominees
-function useBoomerangVeto(
-    hero: Houseguest,
-    nominees: Houseguest[],
-    gameState: GameState,
-    HoH: number,
-    optionals: VetoOptionals
-): HouseguestWithLogic {
-    if (nominees.length !== 2) throw new Error("Boomerang veto only works for 2 nominees.");
-    // if you wouldn't use gold veto on either of them, discard
-    const veto1 = useGoldenVeto(hero, [nominees[0]], gameState, HoH, optionals);
-    const veto2 = useGoldenVeto(hero, [nominees[1]], gameState, HoH, optionals);
-    const checks = basicVetoChecks(hero, nominees, gameState, HoH, optionals);
-    if (checks) return checks;
-    const remainingPlayers = nonEvictedHouseguestsSplit(optionals.splitIndex, gameState).length;
-    // Need an additional check for boomerang veto, since there are 2 replacement noms
-    if (remainingPlayers - 1 - nominees.length === 2) {
-        return {
-            decision: null,
-            reason: "It doesn't make sense to use the veto here.",
-        };
-    }
-
-    if (veto1.decision === null && veto2.decision === null) {
-        return { decision: null, reason: "I don't want to save either of these noms." };
-    }
-    // if you would use gold veto on both of them, use
-    if (veto1.decision !== null && veto2.decision !== null) {
-        nominees.forEach((nom) => applyEventPopularity(nom, 2));
-        return { decision: nominees[0], reason: "I want to save both of these noms." };
-    }
-    // if you would only use it on one of them, only use it if you have low friend counts
-    const strategy = 0;
-    if (strategy === TargetStrategy.StatusQuo) {
-        return { decision: null, reason: "I want to evict at least one of these noms." };
-    } else {
-        nominees.forEach((nom) => applyEventPopularity(nom, 2));
-        return { decision: nominees[0], reason: "I want to save at least one of these noms." };
-    }
-}
-
-function useSpotlightVeto(
-    hero: Houseguest,
-    nominees: Houseguest[],
-    gameState: GameState,
-    HoH: number,
-    optionals: VetoOptionals
-): HouseguestWithLogic {
-    // basically ya forced to use it
-    const winner = getHouseguestById(gameState, hero.id);
-    const checks = basicVetoChecks(winner, nominees, gameState, HoH, optionals);
-    if (checks && checks.decision !== null) return checks;
-
-    const hoh = getHouseguestById(gameState, HoH);
-
-    const saveRels = nominees.map(nom => ({
-        nom,
-        rel: getRelationshipStrength(gameState, winner, nom),
-    }));
-    const bestSaveEntry = saveRels.reduce((best, r) => r.rel > best.rel ? r : best, saveRels[0]);
-    const saved = getHouseguestById(gameState, bestSaveEntry.nom.id);
-    // use the veto on whoever is the worse target between the 2 nominees
-    applyEventPopularity(saved, 2);
-    return { decision: saved, reason: generateVetoReason(gameState, winner, saved, hoh, "use") };
-}
-
-// save ppl on hit list above friendship threshold
-function useGoldenVeto(
-    hero: Houseguest,
-    nominees: Houseguest[],
-    gameState: GameState,
-    HoH: number,
-    optionals: VetoOptionals
-): HouseguestWithLogic {
-    const winner = getHouseguestById(gameState, hero.id);
-    const checks = basicVetoChecks(winner, nominees, gameState, HoH, optionals);
-    if (checks) return checks;
-    
-    const hoh = getHouseguestById(gameState, HoH);
-
-    const saveThreshold = hero.housePopularity;
-    const saveRels = nominees.map(nom => ({
-        nom,
-        rel: getRelationshipStrength(gameState, winner, nom),
-    }));
-    const bestSaveEntry = saveRels.reduce((best, r) => r.rel > best.rel ? r : best, saveRels[0]);
-    const bestSaveDir = bestSaveEntry.rel;
-    const saved = getHouseguestById(gameState, bestSaveEntry.nom.id);
-
-    if (bestSaveDir > saveThreshold) {
-        applyEventPopularity(saved, 2);
-        return { decision: saved, reason: generateVetoReason(gameState, winner, saved, hoh, "use") };
-    } else {
-        return { decision: null, reason: generateVetoReason(gameState, winner, saved, hoh, "discard") };
-    }
-}
-
-// only works with 2 nominees
-function useDiamondVeto(
-    hero: Houseguest,
-    nominees: Houseguest[],
-    gameState: GameState,
-    HoH: number,
-    optionals: VetoOptionals
-): HouseguestWithLogic {
-    const checks = basicVetoChecks(hero, nominees, gameState, HoH, optionals);
-    if (checks) return checks;
-    // get the 2 best targets out of the pool of all options
-    const options = nonEvictedHouseguestsSplit(optionals.splitIndex, gameState);
-    const idealTargets: NumberWithLogic[] = backdoorNPlayers(
-        hero,
-        excludeHouseguests(options, [hero, getHouseguestById(gameState, HoH)]),
-        gameState,
-        2
-    );
-    // if ideal targets is equal to nominees, do nothing
-    const ids1 = idealTargets.map((n) => n.decision);
-    const ids2 = nominees.map((n) => n.id);
-    if ((ids1[0] === ids2[0] && ids1[1] === ids2[1]) || (ids1[0] === ids2[1] && ids1[1] === ids2[0])) {
-        return {
-            decision: null,
-            reason: "These are my ideal nominations.",
-        };
-    }
-
-    return { decision: nominees[0], reason: "I would rather see someone else nominated." };
-}
-
+// I SHOULD. combine these. maybe
 interface VetoOptionals {
     immunePlayers?: Houseguest[];
     splitIndex?: number;
 }
 
-function basicVetoChecks(
+interface VetoConfig {
+    maxSaves?: number;
+    forceUse?: boolean;
+    vetoName?: string;
+}
+
+export const GoldenVeto: Veto = {
+    name: "Golden Power of Veto",
+    emoji: "",
+    execute: applyVeto,
+};
+
+export const DiamondVeto: Veto = {
+    name: "Diamond Power of Veto",
+    emoji: "💎",
+    execute: applyDiamondVeto,
+};
+
+export const SpotlightVeto: Veto = {
+    name: "Spotlight Power of Veto",
+    emoji: "🔦",
+    execute: applyVeto,
+};
+
+export const BoomerangVeto: Veto = {
+    name: "Boomerang Power of Veto",
+    emoji: "🪃",
+    execute: applyVeto,
+};
+
+// i think a lot of time was spent on this LMFAO
+function applyVeto(
     hero: Houseguest,
     nominees: Houseguest[],
     gameState: GameState,
     HoH: number,
-    options: VetoOptionals
-): HouseguestWithLogic | null {
+    optionals: VetoOptionals,
+    config: VetoConfig = {}
+): HouseguestsWithLogic {
+    const { maxSaves = 1, forceUse = false, vetoName = "Power of Veto" } = config;
     const winner = getHouseguestById(gameState, hero.id);
     const hoh = getHouseguestById(gameState, HoH);
 
-    const winnerIsNom = nominees.some(n => n.id === winner.id);
-    const nonEvictedHgs = nonEvictedHouseguests(gameState).length;
-    const winnerIsHoH = winner.id === hoh.id;
+    const [warmth, loyalty, authenticity, cooperation, composure, ego, trust, intensity] = winner.traits;
+    const scheming = Math.max(
+        Math.sqrt(Math.max(0, -trust) * Math.max(0, -cooperation)),
+        (winner.stats.mental - 5) / 5
+    );
 
-    const hohIsHostile = HoH ? getRelationshipStrength(gameState, winner, hoh) < -50 : false;
+    const alive = nonEvictedHouseguests(gameState);
+    const aliveCount = alive.length;
+    const endgameUrgency = Math.max(0, (10 - aliveCount) * 5);
+    const baseSelfScore = 45 + endgameUrgency;
 
-    const saveScores = excludeHouseguests(nominees, [winner]).map(nom => ({ nom, score: voteTargetScore(null, gameState, winner, nom, 'veto_save') }));
-    const bestSaveEntry = saveScores.reduce((best, r) => r.score < best.score ? r : best, saveScores[0]);
+    const houseStanding = (target: Houseguest, excludeId: number) => {
+        const voters = alive.filter(c => c.id !== hoh.id && c.id !== winner.id && c.id !== excludeId);
+        if (!voters.length) return 0;
+        return voters.reduce((sum, v) => sum + getRelationshipStrength(gameState, v, target), 0) / voters.length;
+    };
 
-    const allyNom = nominees.some(n => isAllied(gameState, winner, n));
-    const log = gameState.memory.lobbyingLog[winner.id]?.[bestSaveEntry.nom.id];
-    const use = log ? log.direction === "veto_save" && log.persuaded : false;
-    if (winnerIsHoH) {
-        const target = use
-            ? (log.target ?? null)
-            : null;
-        return {
-            decision: target,
-            reason: target ? `I've had a change of heart about ${target.preferredName()}.`: "These are my ideal nominations.",
-        };
-    }
+    const candidates = nominees.map((nom) => {
+        const hg = getHouseguestById(gameState, nom.id);
+        const isSelf = hg.id === winner.id;
 
-    const immunePlayers = options.immunePlayers || [];
-    const remainingPlayers = nonEvictedHouseguestsSplit(options.splitIndex, gameState);
-    // FIXME: don't veto myself out of compassion / wanting to leave
-    if (winnerIsNom) {
-        const nominee = bestSaveEntry.nom;
-        const relationship = winner.relationshipWith(gameState, nominee);
-        const traits = winner.traits;
-        const norm = (val: number) => (val + 1) / 2;
-
-        const warmth = norm(traits[0]), loyalty = norm(traits[1]), 
-            authenticity = norm(traits[2]), cooperation = norm(traits[3]),
-            composure = norm(traits[4]), ego = norm(traits[5]), 
-            trust = norm(traits[6]), intensity = norm(traits[7]);
-
-        const altruism = ((warmth + cooperation + trust) / 3) * (1 - ego * 0.5);
-        const bravery = ((authenticity + composure + intensity) / 3) * (1 - ego * 0.3);
-        const gullibility = ((warmth + trust + (1 - composure)) / 3) * (1 - ego * 0.4);
-
-        const isFearful = ["Neurotic", "Avoidant", "Confused"].includes(winner.personality)
-            || ["Paranoid", "Train Wreck"].includes(winner.archetype);
-        const baseSP = isFearful
-            ? (ego + intensity + (1 - trust) + (1 - composure))
-            : (ego + composure + (1 - warmth) + (1 - trust));
-        const selfPreservation = baseSP / 4;
-
-        let sacrificeScore = 0;
-        if (relationship > 50) sacrificeScore += (relationship - 50);
-        if (nominee.stats.charisma > 8 && (relationship > 70 || gullibility > 0.65)) {
-            sacrificeScore += 15 + (gullibility * 15);
-        }
-        if (isAllied(gameState, winner, nominee)) sacrificeScore += 15;
-
-        sacrificeScore += (loyalty * 25);
-        sacrificeScore += (altruism * 25);
-        sacrificeScore += (bravery * 15);
-        sacrificeScore -= (Math.max(0, selfPreservation) * 35);
-
-        const variance = 6 + ((1 - composure) * 10);
-        sacrificeScore += (Math.random() * (variance * 2)) - variance;
-        
-        if (sacrificeScore >= 65) {
-            let reason = `I like ${nominee.preferredName()}, and they deserve to stay over me.`;
-            if (loyalty > 0.75 && relationship > 90) {
-                reason = `I swore to protect ${nominee.preferredName()}, so I'm stepping down for them.`;
-            } else if (bravery > 0.65 && altruism > 0.8) {
-                reason = `It's the right thing to do! ${nominee.preferredName()}'s got to take this all the way.`;
-            } else if (calculateThreatScore(gameState, nominee) > 80) {
-                reason = `${nominee.preferredName()} is playing a masterclass game, so I'm giving them my spot.`;
-            }
-            applyEventPopularity(nominee, 2);
-            return { decision: nominee, reason: reason };
+        let score: number;
+        if (isSelf) {
+            score = baseSelfScore + (ego * 15) - (loyalty * 10) - (trust * 8);
         } else {
-            let selfReason = "I am going to save myself.";
-            
-            if (selfPreservation > 0.75) {
-                selfReason = "Survival comes first. I'm keeping myself safe.";
-            } else if (relationship < 50) {
-                selfReason = `I'm not throwing my game away for someone like ${nominee.preferredName()}.`;
+            const rel = winner.relationshipWith(gameState, hg);
+            const rom = winner.romanceWith?.(gameState, hg) ?? 0;
+            score = rel;
+
+            const isShowmance = areShowmanced(gameState, hg.id, winner.id);
+            const isSecretTwin = winner.secretTwin?.twinPartner === hg.id;
+            const isAllianceMate = isAllied(gameState, hg, winner);
+            const isCloseBond = isShowmance || isSecretTwin || rom >= 30 || rel >= 40 || (isAllianceMate && rel >= 20);
+
+            const bondHonor = (Math.max(0, loyalty) + Math.max(0, authenticity) + Math.max(0, cooperation)) / 3;
+            if (bondHonor > 0 && score > 20) {
+                score += bondHonor * 22;
             }
-            return { decision: winner, reason: selfReason };
+
+            if (isCloseBond) {
+                score += 20 + (isSecretTwin ? 30 : 0) + (isShowmance ? 15 : 0);
+            }
+
+            const winnerOnBlock = nominees.some(n => n.id === winner.id);
+
+            if (winnerOnBlock && isCloseBond && aliveCount >= 5) {
+                const heart =
+                    Math.max(0, warmth) * 0.35 +
+                    Math.max(0, loyalty) * 0.35 +
+                    Math.max(0, trust) * 0.25 +
+                    Math.max(0, -ego) * 0.25;
+
+                const impulse = Math.sqrt(Math.max(0, -composure) * Math.max(0, intensity));
+
+                const devotion = Math.max(heart, impulse * 0.9);
+                if (devotion >= 0.45) {
+                    score += devotion * 32 + randomInt(0, 15);
+                }
+
+                const safetyGap = houseStanding(winner, hg.id) - houseStanding(hg, winner.id);
+                if (scheming > 0.2 && safetyGap > 15) {
+                    score += Math.min(35, safetyGap * 0.7) * scheming;
+                }
+            }
         }
+
+        const log = gameState.memory.lobbyingLog[winner.id]?.[hg.id];
+        if (log?.direction === "veto_save" && log.persuaded) {
+            score += 50;
+        }
+
+        // alert(`${score}, ${isSelf}`)
+        return { nom: hg, score, isSelf };
+    });
+    candidates.sort((a, b) => b.score - a.score);
+
+    const hohRel = winner.relationshipWith(gameState, hoh);
+    const winnerOnBlock = nominees.some(n => n.id === winner.id);
+
+    let replacementFear = 0;
+    if (!winnerOnBlock && hohRel < -20) {
+        const awareness = Math.max(0, (winner.stats.mental - 4) / 6);
+        replacementFear = Math.abs(hohRel + 20) * 0.35 * awareness;
     }
 
-    if (
-        // note that immunePlayers contains the HoH(s)
-        every(immunePlayers, (player) => player.id !== hero.id) &&
-        remainingPlayers.length - immunePlayers.length - nominees.length <= 1
-    ) {
+    const chaosDrive = (scheming * 12) + (Math.max(0, intensity) * 6) - (Math.max(0, cooperation) * 8);
+
+    const rawThreshold = 32 + (hohRel * 0.2) + replacementFear - chaosDrive;
+    const saveThreshold = Math.max(15, Math.min(75, rawThreshold));
+
+    const qualified = candidates.filter((c) => c.isSelf || c.score > saveThreshold);
+
+    const savedList: Houseguest[] = [];
+
+    if (forceUse || qualified.length > 0) {
+        const pool = forceUse || vetoName === "Boomerang Power of Veto" ? candidates : qualified;
+        savedList.push(...pool.slice(0, maxSaves).map((c) => c.nom));
+    }
+
+    if (savedList.length > 0) {
+        savedList.forEach((saved) => applyEventPopularity(saved, 2));
+
+        const formattedNames = savedList.map((s) =>
+            s.id === winner.id ? "myself" : s.preferredName(gameState)
+        );
+        const reason =
+            savedList.length === 1
+                ? generateVetoReason(gameState, winner, savedList[0], hoh, "use")
+                : `I will use the ${vetoName} to save ${listNames(formattedNames)}.`;
+
+        return { decisions: savedList, reason };
+    } else {
+        const topCandidate = candidates[0].nom;
         return {
-            decision: null,
-            reason: "It doesn't make sense to use the veto here.",
+            decisions: [],
+            reason: generateVetoReason(gameState, winner, topCandidate, hoh, "discard"),
         };
     }
-    return null;
+}
+
+function applyDiamondVeto(
+    hero: Houseguest,
+    nominees: Houseguest[],
+    gameState: GameState,
+    HoH: number,
+    optionals: VetoOptionals
+): HouseguestsWithLogic {
+    const winner = getHouseguestById(gameState, hero.id);
+    const hoh = getHouseguestById(gameState, HoH);
+
+    const isWinnerNominated = nominees.some((nom) => nom.id === winner.id);
+    if (isWinnerNominated) {
+        return applyVeto(hero, nominees, gameState, HoH, optionals, {
+            maxSaves: 1,
+            vetoName: "Diamond Veto",
+        });
+    }
+
+    const immune = optionals.immunePlayers || [];
+    const options = nonEvictedHouseguestsSplit(optionals.splitIndex, gameState);
+    const eligiblePool = excludeHouseguests(options, [winner, hoh, ...immune]);
+
+    const rankedTargets = eligiblePool
+        .map((hg) => ({
+            hg: getHouseguestById(gameState, hg.id),
+            rel: winner.relationshipWith(gameState, hg),
+        }))
+        .sort((a, b) => a.rel - b.rel);
+
+    const idealTargets = rankedTargets.slice(0, nominees.length);
+    const idealIds = new Set(idealTargets.map((t) => t.hg.id));
+    const currentNomIds = new Set(nominees.map((n) => n.id));
+
+    const alreadyIdeal =
+        idealIds.size === currentNomIds.size &&
+        [...currentNomIds].every((id) => idealIds.has(id));
+
+    if (alreadyIdeal) {
+        return {
+            decisions: [],
+            reason: "These are my ideal nominations.",
+        };
+    }
+
+    const nonTargetNoms = nominees.filter((nom) => !idealIds.has(nom.id));
+    const savePool = nonTargetNoms.length > 0 ? nonTargetNoms : nominees;
+
+    return applyVeto(hero, savePool, gameState, HoH, optionals, {
+        maxSaves: 1,
+        forceUse: true,
+        vetoName: "Diamond Veto",
+    });
 }

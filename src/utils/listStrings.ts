@@ -11,6 +11,12 @@ export function listNames(names: string[]): string {
     return names.slice(0, names.length - 1).join(", ") + ", and " + names[names.length - 1];
 }
 
+export function listNamesAndI(names: string[]) {
+    if (names.length === 0) return 'I';
+    if (names.length === 1) return `${names[0]} and I`;
+    return names.slice(0, names.length - 1).join(", ") + "and I";
+}
+
 export function listFullName(name: string[]): string {
     const newName = name.filter(str => str.trim() !== "");
     return newName.join(" ").trim();

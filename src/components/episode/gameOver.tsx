@@ -7,6 +7,7 @@ import { evictHouseguest } from "./utilities/evictHouseguest";
 export const GameOver: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => true,
     eliminates: 1,
+    advancesWeek: false,
     arrowsDisabled: true,
     hideViewsBar: true,
     description: "",

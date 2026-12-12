@@ -1,11 +1,9 @@
-import { allianceEvents } from "../components/episode/utilities/allianceEventFactory";
 import { applyRelationship } from "../components/episode/utilities/houseEventFactory";
-import { vetoCeremonyInformation } from "../components/episode/utilities/tvRatings";
-import { getArchetypeClass } from "../components/playerPortrait/archetypes";
+import { getArchetypeClass, isRomanceArchetype } from "../components/playerPortrait/archetypes";
 import { getPersonalityClass } from "../components/playerPortrait/personalities";
-import { GameState, getHouseguestById, hgPreferredName, Houseguest, nonEvictedHouseguests, nonEvictedHouseguestsSplit, randomPlayer } from "../model";
+import { GameState, getHouseguestById, Houseguest, nonEvictedHouseguests, nonEvictedHouseguestsSplit, randomPlayer } from "../model";
 import { getRelationshipStrength } from "./relationshipMap";
-import { isNotNull } from "./utilities";
+import { isWellDefined } from "./utilities";
 
 export interface Alliances {
     id: string;
@@ -15,9 +13,9 @@ export interface Alliances {
     type?: string;
     isActive?: boolean;
     isShowmance?: boolean;
-    episodeFormed?: number;
-    episodeDissolved?: number | null;
-    dissolutionReason?: string | null;    
+    weekFormed?: number;
+    weekDissolved?: number | null;
+    dissolutionReason?: string | null;
     strength: number;
     stats?: object;
     _strengthHistory?: Record<number, number>;
@@ -63,7 +61,7 @@ const ALLIANCE_NAMES = [
     "The Rejects", "Island Misfits", "The B Team", "Second Chance Club",
     "The Shadow Council", "Silent Assassins", "The Puppet Masters", "Ghost Protocol",
     "The Secret Society", "Hidden Agenda", "The Phantom Five", "Dark Alliance",
-    // ── Additions ──────────────────────────────────────────────────────────────
+    // Additions.
     "The Committee", "The Detonators", "The Renegades", "The Syndicate",
     "The Cartel", "The Coven", "The Inner Circle", "The Round Table",
     "The Coalition", "The Collective", "The Dynasty", "The Empire",
@@ -82,10 +80,10 @@ const ALLIANCE_NAMES = [
     // MY FRIENDS' alliance names.
     "The Stinkers", "The Goats", "The A.C.A.B.", "Numbskull Town", "Stew Zone", "Promised Blood", "The Shitheads",
     "Super Hifuu Club", "Brotherhood of Tofu", "Phantomile", "Melodies of Steel", "The City",
-    // Count-locked additions (see HH_ALLIANCE_NAME_META)
+    // Count-locked additions
     "The Dynamic Duo", "The Three Amigos", "The Three Musketeers", "Gang of Four",
     "The Fantastic Four", /* still ours */ "The Holy Quintet", "The Sovereign Six", "The Magnificent Seven", "The Elite Eight",
-    // Gender-locked additions (see HH_ALLIANCE_NAME_META)
+    // Gender-locked additions
     "The Queen Bees", "The Divas", "The Femme Fatales", "The Girl Squad",
     "The Boys Club", "The Bro Code", "The Frat Pack",
 ];
@@ -117,12 +115,32 @@ const SHOWMANCE_CLASS_PRIORITY = 5;
 const SHOWMANCE_CLASS_EASE = 10;
 
 const CLASS_ALLIANCE_EDGE = {
-    'Strategists':        { recruit:  0.5,  anchor:  0.1  },
-    'Social Butterflies': { recruit:  0.25, anchor:  0.05 },
-    'Superfans':          { recruit:  0.25, anchor:  0.05 },
-    'Floaters':           { recruit: -0.25, anchor: -0.05 },
-    'Outcasts':           { recruit: -0.5,  anchor: -0.1  },
+    'Strategists': { recruit: 0.5, anchor: 0.1 },
+    'Social Butterflies': { recruit: 0.25, anchor: 0.05 },
+    'Superfans': { recruit: 0.25, anchor: 0.05 },
+    'Floaters': { recruit: -0.25, anchor: -0.05 },
+    'Outcasts': { recruit: -0.5, anchor: -0.1 },
 };
+
+export function allianceRanHouse(gameState: GameState, alliance: Alliances) {
+    const ids = new Set<number>(alliance.members);
+    if (ids.size < 3) return false;
+    const formed = alliance.weekFormed ?? 0;
+    let outsidersOut = 0, membersOut = 0, compWins = 0;
+    gameState.information.forEach((ep, i) => {
+        if (i < formed) return;
+        if (ep.hohWinnerIds.some((id) => ids.has(id))) compWins++;
+        // if (ep.botbDethronedHoHId != null && ids.has(ep.botbDethronedHoHId)) compWins++;
+        // if (ep._vetoComp && ids.has(ep._vetoComp.winnerId)) compWins++;
+        ep.evictInfo.forEach(ev => {
+            for (const evictedHg of ev.evicted ?? []) {
+                if (evictedHg?.id == null) continue;
+                if (ids.has(evictedHg.id)) membersOut++; else outsidersOut++;
+            }
+        });
+    });
+    return compWins >= 4 && outsidersOut >= 2 && outsidersOut > membersOut;
+}
 
 function getClassAllianceEdge(hero: Houseguest, kind: string) {
     const archetype = getArchetypeClass(hero.archetype);
@@ -152,7 +170,7 @@ function getAllianceStrength(gameState: GameState, alliance: Alliances) {
     return Math.max(1, Math.min(10, Math.round(base - penalty)));
 }
 
-function getAllianceCount(gameState: GameState, hero: Houseguest) {
+export function getAllianceCount(gameState: GameState, hero: Houseguest) {
     const alive = (c: number) => nonEvictedHouseguests(gameState).find(g => g.id === c)?.id;
     return gameState.alliances.filter(al =>
         al.isActive && !al.isShowmance && al.members.includes(hero.id)
@@ -165,19 +183,19 @@ function getOverallShowmanceCount(gameState: GameState) {
 }
 
 function pickAllianceName(gameState: GameState, members: number[]) {
-    const used  = new Set((gameState.alliances || []).map(a => a.name));
+    const used = new Set((gameState.alliances || []).map(a => a.name));
     const count = Array.isArray(members) ? members.length : null;
     let uniformGender: string | undefined | null = null;
     let uniformAlignment: string | undefined | null = null;
     if (Array.isArray(members) && members.length) {
-        const genders = new Set(members.map(id => gameState.houseguests.find(c => c.id === id)?.gender).filter(isNotNull));
+        const genders = new Set(members.map(id => gameState.houseguests.find(c => c.id === id)?.gender).filter(isWellDefined));
         uniformGender = genders.size === 1 ? [...genders][0] : null;
         const alignments = new Set(members
             .map(id => {
                 const personality = gameState.houseguests.find(c => c.id === id)?.personality;
                 if (personality) return getPersonalityClass(personality)
             })
-            .filter(isNotNull));
+            .filter(isWellDefined));
         uniformAlignment = alignments.size === 1 ? [...alignments][0] : null;
     }
 
@@ -214,14 +232,29 @@ export function areShowmanced(gameState: GameState, a: number, b: number): boole
     return gameState.alliances.some(all => all.isShowmance && all.members.includes(a) && all.members.includes(b));
 }
 
-export function showmanceAttractionMatches(hero: Houseguest, villain: Houseguest): boolean {
+export function showmanceAttractionMatches(
+    hero: Houseguest,
+    villain: Houseguest,
+    heroAttracted = hero.attractedTo || defaultGenderAttraction(hero.gender),
+    villainAttracted = villain.attractedTo || defaultGenderAttraction(villain.gender)
+): boolean {
     if (!hero || !villain || hero.id === villain.id) return false;
     if (hero.disableShowmances || villain.disableShowmances) return false;
     if (hero.age < 13 || villain.age < 13) return false;
-    if (Math.random() < -2 + (Math.abs(hero.age - villain.age) / 5)) return false;
-    const heroAttracted = hero.attractedTo || defaultGenderAttraction(hero.gender);
-    const villainAttracted = villain.attractedTo || defaultGenderAttraction(villain.gender);
-    return heroAttracted.includes(villain.gender) && villainAttracted.includes(hero.gender);
+    if (!heroAttracted.includes(villain.gender) || !villainAttracted.includes(hero.gender)) return false;
+    const minAge = Math.min(hero.age, villain.age);
+    const maxAge = Math.max(hero.age, villain.age);
+    const ageGap = maxAge - minAge;
+
+    if (minAge < 13) return false;
+    if (minAge < 18 && (maxAge >= 18 || ageGap > 2)) return false;
+
+    let tolerance = Math.max(2, (minAge - 18) * 0.4 + 3.5);
+    if (isRomanceArchetype(hero)) tolerance *= 1.35;
+    if (isRomanceArchetype(villain)) tolerance *= 1.35;
+    const probability = Math.exp(-0.5 * Math.pow(ageGap / tolerance, 2));
+
+    return Math.random() < probability;
 }
 
 export function defaultGenderAttraction(gender: string): string[] {
@@ -231,18 +264,18 @@ export function defaultGenderAttraction(gender: string): string[] {
     return [];
 }
 
-function formShowmance(gameState: GameState, a: Houseguest, b: Houseguest): Alliances | null {
+function formShowmance(gameState: GameState, a: Houseguest, b: Houseguest): AllianceEvent | null {
     if (!gameState || areShowmanced(gameState, a.id, b.id)) return null;
     const alliance: Alliances = {
-        id: `showmance-${a.id}-${b.id}-week${gameState.episode}`,
-        name: `${hgPreferredName(a, true)}-${hgPreferredName(b, true)} Showmance`,
+        id: `showmance-${a.id}-${b.id}-week${gameState.week}`,
+        name: `${a.preferredName(gameState, true)}-${b.preferredName(gameState, true)} Showmance`,
         initiator: null,
         members: [a.id, b.id],
         type: "pair",
         isActive: true,
         isShowmance: true,
-        episodeFormed: gameState.episode,
-        episodeDissolved: null,
+        weekFormed: gameState.week,
+        weekDissolved: null,
         dissolutionReason: null,
         strength: 0,
         stats: { hohWins: 0, povWins: 0, nominations: 0 },
@@ -251,7 +284,7 @@ function formShowmance(gameState: GameState, a: Houseguest, b: Houseguest): Alli
     alliance.strength = getAllianceStrength(gameState, alliance);
     [[a, b], [b, a]].forEach(([from, to]) => {
         gameState.relationships[from.id] ??= {};
-        
+
         gameState.relationships[from.id][to.id] ??= {
             strength: 0,
             momentum: 0,
@@ -268,30 +301,49 @@ function formShowmance(gameState: GameState, a: Houseguest, b: Houseguest): Alli
     });
     gameState.alliances.push(alliance);
     // hhState.showmancesFormedCount = (hhState.showmancesFormedCount || 0) + 1;
-    allianceEvents.push({ type: 'formed', alliance });    
-    return alliance;
+    return { type: 'formed', alliance };
 }
 
 export function getStrongestAlliance(gameState: GameState, a: Houseguest, b: Houseguest) {
-    if (!gameState.alliances) return null;
-    return gameState.alliances
-        .filter(al => al.isActive && al.members.includes(a.id) && al.members.includes(b.id))
-        .sort((a, b) => b.strength - a.strength)[0] || null;
+    const alliances = gameState.alliances;
+    if (!alliances || alliances.length === 0) return null;
+
+    let strongest: Alliances | null = null;
+    let maxStrength = -Infinity;
+    const aId = a.id;
+    const bId = b.id;
+
+    for (let i = 0; i < alliances.length; i++) {
+        const al = alliances[i];
+        if (!al.isActive || al.strength <= maxStrength) continue;
+
+        if (al.members.includes(aId) && al.members.includes(bId)) {
+            strongest = al;
+            maxStrength = al.strength;
+        }
+    }
+
+    return strongest;
+}
+
+export interface BestAllianceTarget {
+    targetId: number;
+    bonus: number;
 }
 
 export function checkAllianceFormation(gameState: GameState, a: Houseguest, b: Houseguest) {
     if (!gameState || isAllied(gameState, a, b)) return;
-    if (getRelationshipStrength(gameState, a, b) >= 60 && getRelationshipStrength(gameState, b, a) >= 60) {
+    if (a.relationshipWith(gameState, b) >= 60 && b.relationshipWith(gameState, a) >= 60) {
         const alliance: Alliances = {
-            id: `alliance-${a.id}-${b.id}-week${gameState.episode}`,
-            name: `${hgPreferredName(a, true)}-${hgPreferredName(b, true)} Alliance`,
+            id: `alliance-${a.id}-${b.id}-week${gameState.week}`,
+            name: `${a.preferredName(gameState, true)}-${b.preferredName(gameState, true)} Alliance`,
             initiator: null,
             members: [a.id, b.id],
             type: "pair",
-            episodeFormed: gameState.episode,
+            weekFormed: gameState.week,
             isActive: true,
             isShowmance: false,
-            episodeDissolved: null,
+            weekDissolved: null,
             dissolutionReason: null,
             strength: 0,
             stats: { hohWins: 0, povWins: 0, nominations: 0 },
@@ -334,7 +386,7 @@ export function checkGroupAllianceFormation(splitIndex: number | null | undefine
             for (let j = i + 1; j < shuffled.length && !nucleus; j++) {
                 const a = shuffled[i], b = shuffled[j];
                 const avgTrait = (traitScore(a) + traitScore(b)) / 2;
-                const threshold = Math.max(0, 0.5 - avgTrait * 0.5);
+                const threshold = Math.max(8, 18 - avgTrait * 10);
                 if (getRelationshipStrength(gameState, a, b) >= threshold && getRelationshipStrength(gameState, b, a) >= threshold) {
                     nucleus = [a, b];
                 }
@@ -377,17 +429,16 @@ export function checkGroupAllianceFormation(splitIndex: number | null | undefine
         });
         if (isDuplicate) continue;
 
-        const alliance = {
-            id: `npc-group-week${gameState.episode}-${Date.now()}-${attempt}`,
+        const alliance: Alliances = {
+            id: `npc-group-week${gameState.week}-${Date.now()}-${attempt}`,
             name: pickAllianceName(gameState, group.map(c => c.id)),
             initiator: initiatorId,
             members: group.map(c => c.id),
-            declined: [],
             type: 'group',
-            episodeFormed: gameState.episode,
+            weekFormed: gameState.week,
+            weekDissolved: null,
             isActive: true,
             isShowmance: false,
-            episodeDissolved: null,
             dissolutionReason: null,
             strength: 0,
             stats: { hohWins: 0, povWins: 0, nominated: 0 },
@@ -395,15 +446,14 @@ export function checkGroupAllianceFormation(splitIndex: number | null | undefine
         };
         alliance.strength = getAllianceStrength(gameState, alliance);
         gameState.alliances.push(alliance);
-
         events.push({ type: 'formed', alliance });
     }
-    allianceEvents.push(...events);
+    return events;
 }
 
 export function checkShowmanceFormation(splitIndex: number | null | undefined, gameState: GameState) {
     // if (!hhState.showmancesEnabled) return;
-    if (!gameState.alliances || getOverallShowmanceCount(gameState) >= 3) return;
+    if (!gameState.alliances || getOverallShowmanceCount(gameState) >= 3) return null;
 
     const eligible = nonEvictedHouseguestsSplit(splitIndex, gameState).filter(c =>
         !c.intruder.isIntruder &&
@@ -411,7 +461,7 @@ export function checkShowmanceFormation(splitIndex: number | null | undefined, g
         !c.disableShowmances &&
         !hasActiveShowmance(gameState, c.id)
     );
-    if (eligible.length < 2) return;
+    if (eligible.length < 2) return null;
 
     const ROMANCE_THRESHOLD = SHOWMANCE_FORM_THRESHOLD;
     const _showClass = (c: Houseguest) => getArchetypeClass(c.archetype) === "Showmances";
@@ -430,11 +480,15 @@ export function checkShowmanceFormation(splitIndex: number | null | undefined, g
             if (score > bestScore) { bestScore = score; best = [a, b]; }
         }
     }
-    if (!best.length) return;
+    if (!best.length) return null;
 
     const _roll = Math.random();
     const _hit = _roll < 0.35;
-    if (_hit) formShowmance(gameState, best[0], best[1]);
+    if (_hit) {
+        const event = formShowmance(gameState, best[0], best[1]);
+        if (event) return event;
+    }
+    return null;
 }
 
 function updateAllianceStrengths(splitIndex: number | null | undefined, gameState: GameState): AllianceEvent[] {
@@ -445,11 +499,11 @@ function updateAllianceStrengths(splitIndex: number | null | undefined, gameStat
 
     const hohs = houseguests.filter(hg => hg.hoh.isHoH);
     const povs = houseguests.filter(hg => hg.pov.hasVeto);
-    const vetoSaves: {holder: number, saved: number}[] = [];
-    vetoCeremonyInformation.forEach((veto) => {
-        if (veto.saved) vetoSaves.push({ holder: veto.pov.id, saved: veto.saved.id });
+    const vetoSaves: { holder: number, saved: number[] }[] = [];
+    (gameState.currentInfo.vetoInfo ?? []).forEach((veto) => {
+        if (veto.saved.length) vetoSaves.push({ holder: veto.pov.id, saved: veto.saved.map(c => c.id) });
     })
-    const nomineeIds = new Set(houseguests.filter(hg => hg.isNominated).map(id => Number(id)));
+    const nomineeIds = new Set(houseguests.filter(hg => hg.nominee.isNominated).map(hg => hg.id));
     const betrayedIds = new Set(events.filter(e => e.type === 'member_removed').map(e => e.removed));
 
     gameState.alliances.forEach(al => {
@@ -457,7 +511,7 @@ function updateAllianceStrengths(splitIndex: number | null | undefined, gameStat
 
         if (al.isShowmance && al.members.every(id => gameState.houseguests.find(c => c.id === id)?.isEvicted)) {
             al.isActive = false;
-            al.episodeDissolved = gameState.episode;
+            al.weekDissolved = gameState.week;
             al.dissolutionReason = 'both_evicted';
             events.push({ type: 'dissolved', alliance: al });
             return;
@@ -473,10 +527,16 @@ function updateAllianceStrengths(splitIndex: number | null | undefined, gameStat
         if (hohs && memberIds.some(id => hohs.some(hoh => hoh.id === id))) eventDelta += 1.0;
         if (povs && memberIds.some(id => povs.some(pov => pov.id === id))) eventDelta += 0.5;
 
-        vetoSaves.forEach(({ holder, saved }) => {
-            if (holder !== saved && memberIds.includes(holder) && memberIds.includes(saved))
-                eventDelta += 1.5;
-        });
+        const memberIdSet = new Set(memberIds);
+        for (const { holder, saved } of vetoSaves) {
+            if (!memberIdSet.has(holder)) continue;
+
+            for (const save of saved) {
+                if (holder !== save && memberIdSet.has(save)) {
+                    eventDelta += 1.5;
+                }
+            }
+        }
         memberIds.forEach(id => { if (nomineeIds.has(id)) eventDelta -= 0.3; });
         if (memberIds.some(id => betrayedIds.has(id))) eventDelta -= 3.0;
 
@@ -496,17 +556,17 @@ function updateAllianceStrengths(splitIndex: number | null | undefined, gameStat
         al.strength = Math.max(1, Math.min(10, parseFloat((al.strength + drift + eventDelta).toFixed(1))));
 
         // Track strength history per round
-        const round = gameState.episode + 1;
+        const round = gameState.week;
         if (round != null) {
             if (!al._strengthHistory) al._strengthHistory = {};
             al._strengthHistory[round] = al.strength;
         }
 
-        if (al.strength < 6 && al.episodeFormed !== gameState.episode) {
+        if (al.strength < 6 && al.weekFormed !== gameState.week) {
             const dissolvePct = 0.60 - Math.min(al.strength, 5) * 0.10;
             if (Math.random() < dissolvePct) {
                 al.isActive = false;
-                al.episodeDissolved = gameState.episode;
+                al.weekDissolved = gameState.week;
                 al.dissolutionReason = 'low_strength';
                 if (al.isShowmance) {
                     const [aId, bId] = al.members, a = getHouseguestById(gameState, aId), b = getHouseguestById(gameState, bId);

@@ -1,4 +1,4 @@
-import { GameState, hgPreferredName, Houseguest, MutableGameState } from "../../model";
+import { GameState, Houseguest } from "../../model";
 import { Episode, EpisodeType } from "./episodes";
 import { Scene } from "./scenes/scene";
 import { generateCompetitionResultsScene } from "./scenes/competitionResultsScene";
@@ -7,7 +7,7 @@ import { generateVetoScenesOnwards } from "./bigBrotherEpisode";
 import { GoldenVeto } from "./veto/veto";
 import { generateCompetitionScene } from "./scenes/competitionScene";
 import { listNames } from "../../utils/listStrings";
-import { generateHouseEventsScene } from "./scenes/houseEventsScene";
+import { generateHouseEventsScene, pushHouseEvents } from "./scenes/houseEventsScene";
 
 export const BattleOfTheBlock: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n >= finalists + 3,
@@ -16,30 +16,23 @@ export const BattleOfTheBlock: EpisodeType = {
     name: "Battle of the Block",
     description:
         "Two HoHs name a total of four nominees. The nominees compete in a competition, and the winners are safe for the week and dethrone the HoH who nominated them.",
+    advancesWeek: true,
     generate: generateBotB,
 };
 
 function generateBotB(initialGamestate: GameState): Episode {
     // generate (co)-hoh scene
     let hohWinners: Houseguest[] = [];
-    let nominees: Houseguest[][];
-    let currentGameState = new MutableGameState(initialGamestate);
+    let nominees: Houseguest[][] = [];
+    let currentGameState: GameState = initialGamestate;
     const scenes: Scene[] = [];
 
-    let houseEventsScene;
-    [currentGameState, houseEventsScene] = generateHouseEventsScene(
-        currentGameState,
-        null,
-        [],
-        hohWinners,
-        [],
-        { veto: false, eviction: false }
-    );
-    scenes.push(houseEventsScene);
+    pushHouseEvents(currentGameState, scenes, hohWinners, nominees.flat());
 
     let hohCompetitionScene: Scene;
     [currentGameState, hohCompetitionScene, hohWinners] = generateCompetitionScene(currentGameState, {
         compType: "HoH",
+        winnerAmount: 2,
         coHoH: true,
         coHohIsFinal: false,
     });
@@ -64,9 +57,9 @@ function generateBotB(initialGamestate: GameState): Episode {
     let botbWinners: Houseguest[];
     [currentGameState, botbScene, botbWinners] = generateCompetitionScene(currentGameState, {
         customTitle: "BotB Competition",
-        customText: `This is the Battle of the Block competition. ${hgPreferredName(hohWinners[0])}'s nominees will battle ${hgPreferredName(hohWinners[1])}'s nominees to save themselves from the block. The winning pair will win safety for the week, and dethrone the HoH that nominated them.`,
+        customText: `This is the Battle of the Block competition. ${hohWinners[0].preferredName(currentGameState)}'s nominees will battle ${hohWinners[1].preferredName(currentGameState)}'s nominees to save themselves from the block. The winning pair will win safety for the week, and dethrone the HoH that nominated them.`,
         compType: "BotB",
-        competitors: [nominees[0], nominees[1]],
+        competitors: [...nominees[0], ...nominees[1]],
     });
     scenes.push(botbScene);
 
@@ -84,9 +77,9 @@ function generateBotB(initialGamestate: GameState): Episode {
     let botbResultsScene;
     [currentGameState, botbResultsScene] = generateCompetitionResultsScene(currentGameState, botbWinners, {
         customTitle: "BotB Results",
-        bottomText: ` have won the Battle of the Block! ${listNames([hgPreferredName(finalHoH)])} will remain as HoH, with
+        bottomText: ` have won the Battle of the Block! ${listNames([finalHoH.preferredName(currentGameState)])} will remain as HoH, with
             ${listNames(
-                finalNoms.map((n) => hgPreferredName(n))
+                finalNoms.map((n) => n.preferredName(currentGameState))
             )} as nominees.`,
         compType: "BotB",
     });

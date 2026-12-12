@@ -1,4 +1,4 @@
-import { Houseguest } from "../../model";
+import { GameState, Houseguest } from "../../model";
 import { Relationships } from "../../utils";
 import {
     displayMode$,
@@ -16,13 +16,16 @@ export interface SelectedPlayerData {
     housePopularity: number;
     isEvicted: boolean;
     superiors?: { [id: number]: number };
+    relationships?: Record<number, Relationships>;
 }
 
 export function isSomeoneElseSelected(data: null | SelectedPlayerData, hero: PortraitProps): boolean {
     return !!(data && data.id !== hero.id);
 }
+
 export function selectPlayer(player: SelectedPlayerData | null) {
-    if (!player || (getSelectedPlayer() && (getSelectedPlayer() as Houseguest).id === player.id)) {
+    const current = getSelectedPlayer();
+    if (!player || current?.id === player.id) {
         selectedPlayer$.next(null);
         return;
     }

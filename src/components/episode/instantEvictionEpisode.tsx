@@ -1,5 +1,4 @@
-import React from "react";
-import { GameState, MutableGameState } from "../../model";
+import { GameState } from "../../model";
 import { generateBBVanillaScenes } from "./bigBrotherEpisode";
 import { EpisodeType, Episode } from "./episodes";
 
@@ -7,6 +6,7 @@ export const InstantEviction: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n >= finalists + 1,
     eliminates: 1,
     emoji: "⚡",
+    advancesWeek: true,
     chainable: true,
     name: "Instant Eviction",
     description: "A double eviction without a veto.",
@@ -14,7 +14,7 @@ export const InstantEviction: EpisodeType = {
 };
 
 function generateInstantEviction(initialGamestate: GameState): Episode {
-    let currentGameState = new MutableGameState(initialGamestate);
+    let currentGameState: GameState = initialGamestate;
 
     currentGameState.incrementLogIndex();
     const instantEviction = generateBBVanillaScenes(currentGameState, {

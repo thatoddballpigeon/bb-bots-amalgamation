@@ -2,8 +2,6 @@ import {
     excludeHouseguests,
     GameState,
     getHouseguestById,
-    getMembersFromSplitIndex,
-    hgPreferredName,
     Houseguest,
     MutableGameState,
     nonEvictedHouseguestsSplit,
@@ -17,11 +15,10 @@ import { CompetitionBox } from "../../layout/box";
 import { HorizontalLine } from "../../layout/line";
 import { listNames } from "../../../utils/listStrings";
 import { Veto } from "../veto/veto";
-import { generateCompetitionResults, generateCompetitorGroups } from "../utilities/competitionEventFactory";
+import { generateCompetitionResults } from "./competitions/competitionEventFactory";
 import { COMPETITIONS, getHighestStat } from "../utilities/competitions";
-import { is2DArray, isNotWellDefined, randomArrayIndex, randomInt } from "../../../utils";
+import { is2DArray, pickRandom } from "../../../utils";
 import { HoHVote } from "../../../model/logging/voteType";
-import { shuffle } from "lodash";
 
 export interface CompetitionSceneOptions {
     veto?: Veto;
@@ -32,17 +29,22 @@ export interface CompetitionSceneOptions {
     isFinale?: boolean;
     customTitle?: string;
     customText?: string;
-    competitors?: Houseguest[] | Houseguest[][];
+    winnerAmount?: number;
+    competitors?: Houseguest[];
     previousHoHcanCompete?: boolean;
     doubleEviction?: boolean;
     doubleVeto?: boolean;
     splitIndex?: number;
 }
 
+const playedComps: Set<string> = new Set<string>();
+
 export function generateCompetitionScene(
     initialGameState: GameState,
     options: CompetitionSceneOptions
 ): [GameState, Scene, Houseguest[]] {
+    console.time("Competition")
+
     const newGameState = new MutableGameState(initialGameState);
     const houseguests = nonEvictedHouseguestsSplit(options.splitIndex, newGameState);
     const doubleEviction: boolean = options.doubleEviction || false;
@@ -51,28 +53,40 @@ export function generateCompetitionScene(
     const coHohIsFinal = options.coHohIsFinal || false;
     const previousHoH = options.previousHoHcanCompete ? [] : initialGameState.previousHOH;
 
-    const competitors = options.competitors || excludeHouseguests(houseguests, previousHoH).filter(hg => !hg.isHidden);
-    const competitorCount = competitors.flat().length;
-
     const veto = options.veto;
     const isHoHComp = options.compType === "HoH";
     const isVetoComp = options.compType === "PoV" && veto;
 
-    const shouldGroup = !is2DArray(competitors) && options.compType === "HoH" && Math.random() < 0.4;
+    const competitors = options.competitors ?? excludeHouseguests(houseguests, previousHoH).filter(hg => !hg.isHidden);
+    const competitorCount = competitors.length;
 
-    let size = 2;
-    const grouped = shouldGroup ? generateCompetitorGroups(shuffle(competitors), size) : null;
-    const groupSize = grouped && competitors.length % size === 0 && !options.isFinale ? size : 1;
-    const finalCompetitors = grouped ?? competitors;
+    const canGroup = options.compType === "HoH"
+        && !options.isFinale
+        && competitors.length % 2 === 0
+        && Math.random() < 0.4;
 
-    const players = competitorCount === 1 ? "player" : "players";
-    const competitions = COMPETITIONS.filter((comp) => 
+    const groupSize = canGroup || options.compType === "BotB" ? 2 : 1;
+
+    const validComps = COMPETITIONS.filter((comp) =>
         comp.groupSize === groupSize &&
         comp.compPool.includes(options.compType) &&
         competitors.length % comp.groupSize === 0 &&
-        (!comp.weekAvailable || comp.weekAvailable.includes(newGameState.episode))
+        (!comp.weekAvailable || comp.weekAvailable.includes(newGameState.week))
     );
-    const selectedComp = competitions[randomArrayIndex(competitions)];
+
+    const unplayedComps = validComps.filter((comp) => !playedComps.has(comp.title));
+    const pool = unplayedComps.length > 0 ? unplayedComps : validComps;
+
+    const selectedComp =
+        pickRandom(pool) ??
+        COMPETITIONS.find((c) => c.compPool.includes(options.compType) && competitors.length % (c.groupSize ?? 1) === 0) ??
+        COMPETITIONS.find((c) => c.groupSize === 1);
+    playedComps.add(selectedComp.title);
+
+    if (!selectedComp) {
+        throw new Error(`No valid competition found for compType="${options.compType}" with ${competitors.length} competitors.`);
+    }
+
     const competitionInfo = <>
         <CompetitionBox
             title={selectedComp.title}
@@ -80,24 +94,25 @@ export function generateCompetitionScene(
             text={selectedComp.text}
         />
     </>;
-
-    const [gameplayEvents, compWinners] = generateCompetitionResults(selectedComp, finalCompetitors, newGameState, options);
+    const [gameplayEvents, compWinners] = generateCompetitionResults(selectedComp, competitors, newGameState, options);
 
     if (isHoHComp) newGameState.previousHOH = [];
     else if (isVetoComp) newGameState.currentLog.vetoWinner = [];
     compWinners.forEach((win, i) => {
         const winner = getHouseguestById(newGameState, win.id);
+        if (!winner) return;
         if (isHoHComp) {
             if (options.skipHoHWin) return;
             winner.hoh.hohWins++;
             if ((i === 0 && !coHoH) || coHohIsFinal) {
+                winner.hoh.isHoH = true;
                 newGameState.previousHOH.push(winner);
                 newGameState.currentLog.votes[winner.id] = new HoHVote();
             }
         } else if (isVetoComp) {
             winner.pov.povWins++;
             winner.pov.hasVeto = true;
-            newGameState.currentLog.vetoWinner.push(winner.preferredName(true));
+            newGameState.currentLog.vetoWinner.push(winner.preferredName(newGameState, true));
             newGameState.currentLog.vetoEmoji = veto.emoji;
         }
     });
@@ -105,12 +120,12 @@ export function generateCompetitionScene(
     const HoHs = previousHoH.length > 1 ? "Heads of Household" : "Head of Household";
     const prevHohText = options.previousHoHcanCompete
         ? ""
-        : ` As outgoing ${HoHs}, ${listNames(previousHoH.map((hoh) => hgPreferredName(hoh, true)))} will not compete.`;
+        : ` As outgoing ${HoHs}, ${listNames(previousHoH.map((hoh) => hoh.preferredName(newGameState, true)))} will not compete.`;
 
     const introText = (isHoHComp && previousHoH.length > 0)
         ? doubleEviction
             ? `Houseguests, please return to the living room. Tonight will be
-                ${initialGameState.week > 1 ? "another double" : "a double"} eviction.`
+                ${initialGameState.episodeIndex > 1 ? "another double" : "a double"} eviction.`
             : `Houseguests, it's time to find a new Head of Household.${prevHohText}`
         : undefined;
     const portraitLine = is2DArray(competitors)
@@ -125,7 +140,7 @@ export function generateCompetitionScene(
                 <CenteredBold>{options.customText ?? introText}</CenteredBold>
                 {competitionInfo}
                 <HorizontalLine />
-                <Centered>Competing: {competitorCount} {players}</Centered>
+                <Centered>Competing: {competitorCount} {competitorCount > 1 ? "players" : "player"}</Centered>
                 {portraitLine}
                 <Centered>You all may begin.</Centered>
                 <HorizontalLine />
@@ -134,6 +149,8 @@ export function generateCompetitionScene(
             </div>
         ),
     });
+
+    console.timeEnd("Competition")
 
     return [new GameState(newGameState), scene, compWinners];
 }

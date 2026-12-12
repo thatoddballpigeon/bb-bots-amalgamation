@@ -1,19 +1,19 @@
-import { GameState, Houseguest, getHouseguestById, excludeHouseguests, nonEvictedHouseguestsSplit, hgPreferredName } from "../../../model";
+import { GameState, Houseguest, getHouseguestById, excludeHouseguests, nonEvictedHouseguestsSplit } from "../../../model";
 import { houseEventBox, Scene } from "./scene";
-import { backdoorNPlayers } from "../../../utils/ai/aiApi";
-import { Portrait, Portraits } from "../../playerPortrait/portraits";
+import { applyNominationMemory, pickVetoReplacement } from "../../../utils/ai/aiApi";
+import { Portrait } from "../../playerPortrait/portraits";
 import { NextEpisodeButton } from "../../nextEpisodeButton/nextEpisodeButton";
 import React from "react";
 import { Centered, CenteredBold } from "../../layout/centered";
 import { HouseEventBox } from "../../layout/box";
 import { listNames } from "../../../utils/listStrings";
-import { BoomerangVeto, DiamondVeto, Veto } from "../veto/veto";
+import { BoomerangVeto, DiamondVeto, SpotlightVeto, Veto } from "../veto/veto";
 import { HorizontalLine } from "../../layout/line";
 import { getEventBackgroundImage } from "../utilities/houseLocations";
-import { generateVetoConfessionalEvents } from "../utilities/confessionalEventFactory";
-import { vetoCeremonyInformation } from "../utilities/tvRatings";
-import { applyEventPopularity, applyRelationship } from "../utilities/houseEventFactory";
-import { generateVetoReason } from "../utilities/nominationReasons";
+import { applyEventPopularity } from "../utilities/houseEventFactory";
+import { isWellDefined, updateRelationship } from "../../../utils";
+import { getNomineePleas } from "../utilities/nomineeEventFactory";
+import { buildBaseThreatMap } from "../../../utils/ai/aiUtils";
 
 interface VetoCeremonySceneOptions {
     doubleEviction?: boolean;
@@ -25,8 +25,8 @@ interface VetoCeremonySceneOptions {
 export interface VetoCeremonyInformation {
     hoh: Houseguest;
     pov: Houseguest;
-    saved: Houseguest | null;
-    replacements: Houseguest[] | null;
+    saved: Houseguest[];
+    replacements: Houseguest[];
     finalNominees: Houseguest[];
 }
 
@@ -37,8 +37,8 @@ export function generateVetoCeremonyScene(
     povWinners: Houseguest[],
     options: VetoCeremonySceneOptions,
 ): [GameState, Scene, Houseguest[]] {
-    if (povWinners === undefined) throw new Error ("PoV winner/s are undefined.");
-    let povTarget: Houseguest | null = null;
+    if (povWinners === undefined) throw new Error("PoV winner/s are undefined.");
+
     const veto = options.veto;
     const immunePlayers = options.immuneHgs || [];
     const splitIndex = options.splitIndex;
@@ -54,9 +54,12 @@ export function generateVetoCeremonyScene(
         return getHouseguestById(initialGameState, pov.id);
     });
     hohWinners.forEach((hoh) => !povWinners.some(pov => pov.id === hoh.id) && immunePlayers.push(hoh));
+    houseguests.forEach((hg) => hg.isHidden && immunePlayers.push(hg));
+
+    const baseThreatMap = buildBaseThreatMap(splitIndex, initialGameState);
 
     let finalNominees: Houseguest[] = [...initialNominees];
-    
+
     const sceneContent: JSX.Element[] = [];
     const currentInfo: VetoCeremonyInformation[] = [];
     povWinners.forEach((pov, index) => {
@@ -68,131 +71,205 @@ export function generateVetoCeremonyScene(
         let currentNominees: Houseguest[] = [...finalNominees];
         let replacementNominees: Houseguest[] = [];
 
-        const vetoChoice = veto.use(pov, finalNominees, initialGameState, HoH.id, {
-            immunePlayers,
-            splitIndex,
-        });
-        povTarget = vetoChoice.decision;
-        const povIsNom = currentNominees.some(nom => nom.id === pov.id);
-        const nomNames = finalNominees.map((nom) => getHouseguestById(initialGameState, nom.id).preferredName());
-        const nonPovNomNames = finalNominees.filter(nom => nom.id !== pov.id).map((nom) => getHouseguestById(initialGameState, nom.id).preferredName());
-        const HoHnamer = povTarget ? getHouseguestById(initialGameState, povTarget.nominatorId) : HoH;
-        const replacementNomineeNamer = veto === DiamondVeto ? pov : HoHnamer;
+        const vetoChoice = veto.execute(pov, finalNominees, initialGameState, HoH.id,
+            { immunePlayers, splitIndex },
+            { maxSaves: veto === BoomerangVeto ? 2 : 1, forceUse: veto === SpotlightVeto, vetoName: veto.name }
+        );
 
-        const tousethepov = "to use the Power of Veto";
-        if (!povTarget) {
-            decisionText += `...not ${tousethepov}.`;
+        const savedTargets = vetoChoice.decisions;
+
+        const primarySaved = savedTargets[0] ?? null;
+        const latestNom = primarySaved?.nominee.nominatedBy[primarySaved.nominee.nominatedBy.length - 1];
+        const nominatorId = latestNom?.nominatorId;
+        const hohNamer =
+            (nominatorId != null ? getHouseguestById(initialGameState, nominatorId) : undefined) ??
+            (HoH ? getHouseguestById(initialGameState, HoH.id) : undefined) ??
+            hohWinners[0];
+
+        const useVetoPhrase = "to use the Power of Veto";
+        const povIsNom = currentNominees.some((nom) => nom.id === pov.id);
+        const nomNames = finalNominees.map((nom) =>
+            getHouseguestById(initialGameState, nom.id).preferredName(initialGameState)
+        );
+        const nonPovNomNames = finalNominees
+            .filter((nom) => nom.id !== pov.id)
+            .map((nom) => getHouseguestById(initialGameState, nom.id).preferredName(initialGameState));
+        const replacementNomineeNamer = veto === DiamondVeto ? pov : hohNamer;
+
+        if (savedTargets.length === 0) {
+            decisionText += `...not ${useVetoPhrase}.`;
             applyEventPopularity(pov, 1);
-            currentInfo.push({ hoh: HoHnamer, pov, saved: null, replacements: null, finalNominees })
-        } else if (veto === BoomerangVeto) {
-            decisionText += `...${tousethepov}.`;
-        } else if (pov.id === povTarget.id) {
-            decisionText += `...${tousethepov} on myself.`;
+            currentInfo.push({ hoh: hohNamer, pov, saved: [], replacements: [], finalNominees });
         } else {
-            decisionText += `...${tousethepov} on ${povTarget.preferredName()}.`;
-        }
-        if (povTarget) {
-            const target = getHouseguestById(initialGameState, povTarget.id);
-            target.isNominated = false;
-            target.nominatorId = -1;
+            const resolvedSaved = savedTargets.map((st) => getHouseguestById(initialGameState, st.id));
+            const primaryTarget = resolvedSaved[0];
+            const lastNomEntry =
+                primaryTarget.nominee.nominatedBy[primaryTarget.nominee.nominatedBy.length - 1];
+            const hohId = lastNomEntry?.nominatorId ?? HoH.id;
 
-            if (pov.id !== target.id) {
-                applyRelationship(initialGameState, pov, target, 30);
-                applyRelationship(initialGameState, target, pov, 30);
-            }
-            applyEventPopularity(pov, 2);
+            resolvedSaved.forEach((target) => {
+                target.nominee.isNominated = false;
 
-            const HoHwonPoV = HoH.id === pov.id && !isCoHoH;
-            const aReplacementNominee = veto === BoomerangVeto ? "replacement nominees" : "a replacement nominee";
-            const oneOf = veto !== BoomerangVeto ? "one of " : "";
-            const you = veto === DiamondVeto ? "I" : "you";
-            nameAReplacement += HoHwonPoV
-                ? `Since I have just vetoed one of my nominations, I must name ${aReplacementNominee}.`
-                : `${HoHnamer.preferredName()}, since I have just vetoed ${oneOf}your nominations, ${you} must name ${aReplacementNominee}.`;
-            // if the exclusion yielded no options, you may be forced to name the veto winner as a replacement
-            let exclusion = excludeHouseguests(houseguests, [...currentNominees, ...povWinners, ...immunePlayers]);
-            if (exclusion.length === 0) {
-                exclusion = excludeHouseguests(houseguests, [HoH, ...currentNominees, ...immunePlayers]);
-            }
-            const replacementCount = veto === BoomerangVeto ? 2 : 1;
-            const replacementNoms = backdoorNPlayers(
-                replacementNomineeNamer,
-                exclusion,
-                initialGameState,
-                replacementCount
-            ).map((v) => {
-                const hg = getHouseguestById(initialGameState, v.decision)
-                applyEventPopularity(hg, -2);
-                return hg;
+                if (pov.id !== target.id) {
+                    updateRelationship(initialGameState, pov.id, target.id, 30);
+                    updateRelationship(initialGameState, target.id, pov.id, 30);
+                }
             });
 
-            const names = replacementNoms.map((n) => getHouseguestById(initialGameState, n.id).preferredName());
-            const isAre = replacementNoms.length === 1 ? " is" : "s are"
-            currentNominees = replacementNoms.length === 1
-                ? currentNominees.map(hg => {
-                    if (hg.id === povTarget?.id) {
-                        replacementNoms[0].nominations += 1;
-                        return replacementNoms[0];
-                    }
-                    return hg;
-                })
-                : replacementNoms.map((nom) => {
-                    nom.nominations += 1;
-                    return nom;
-                });
-            replacementNominees = replacementNoms;
-            replacementSpeech = `My replacement nominee${isAre} ${listNames(names)}.`;
-            replacementReason = `I'm really sorry, ${listNames(names)}, but it's time to make a big move and put you on the block. I hope you leave.`
+            const savedLabels = resolvedSaved.map((t) =>
+                t.id === pov.id ? "myself" : t.preferredName(initialGameState)
+            );
+            decisionText += `...${useVetoPhrase} on ${listNames(savedLabels)}.`;
 
-            currentInfo.push({ hoh: HoHnamer, pov, saved: povTarget, replacements: replacementNoms, finalNominees: currentNominees });
+            applyEventPopularity(pov, 2);
+
+            const isHohSelfVeto = HoH.id === pov.id && !isCoHoH;
+            const multipleSaved = resolvedSaved.length > 1;
+            const replacementLabel = multipleSaved ? "replacement nominees" : "a replacement nominee";
+            const nomCountPhrase = multipleSaved ? `${resolvedSaved.length} of ` : "one of ";
+
+            nameAReplacement = isHohSelfVeto
+                ? `Since I have just vetoed ${nomCountPhrase}my nominations, I must name ${replacementLabel}.`
+                : `${hohNamer.preferredName(initialGameState)}, since I have just vetoed ${nomCountPhrase}your nominations, ${veto === DiamondVeto ? "I" : "you"
+                } must name ${replacementLabel}.`;
+
+            const savedIdSet = new Set(resolvedSaved.map((t) => t.id));
+            const remainingNomIds = new Set(
+                currentNominees.filter((n) => !savedIdSet.has(n.id)).map((n) => n.id)
+            );
+            const ineligible = new Set<number>([
+                ...hohWinners.map((hoh) => hoh.id),
+                ...povWinners.map((p) => p.id),
+                ...savedIdSet,
+                ...remainingNomIds,
+            ]);
+
+            const eligiblePool = houseguests.filter((c) => !c.isHidden && !ineligible.has(c.id));
+            const forcedReplacement = eligiblePool.length < resolvedSaved.length;
+
+            let rawReplacements: Houseguest[] | null | undefined = (vetoChoice as any).replacements;
+            let replaceQuote: string | null = null;
+
+            if (!rawReplacements || rawReplacements.length < resolvedSaved.length) {
+                const picked = pickVetoReplacement(
+                    splitIndex,
+                    initialGameState,
+                    primaryTarget,
+                    ineligible,
+                    veto === DiamondVeto ? pov.id : hohId,
+                    baseThreatMap,
+                    resolvedSaved.length,
+                );
+                rawReplacements = picked.replacementNoms;
+                replaceQuote = picked.replaceQuote;
+            }
+
+            const fallbackPool = eligiblePool.filter((hg) => hg.id !== pov.id);
+            const validReplacements = (
+                forcedReplacement || !rawReplacements
+                    ? fallbackPool.slice(0, resolvedSaved.length)
+                    : rawReplacements.filter(isWellDefined).slice(0, resolvedSaved.length)
+            ).map((n) => {
+                const nominee = getHouseguestById(initialGameState, n.id);
+                nominee.nominee.nominatedBy.push({ nominatorId: hohNamer.id, episodeIndex: initialGameState.episode });
+                nominee.nominations += 1;
+                const relRecord = initialGameState.relationships[hohNamer.id]?.[nominee.id];
+                const isPawn = relRecord?.role === "pawn" && nominee.relationshipWith(initialGameState, hohNamer) >= 15;
+
+                const composure = nominee.traits[4] ?? 0;
+                const baseHit = isPawn ? -10 : Math.round(-35 + composure * 8);
+                updateRelationship(initialGameState, nominee.id, hohNamer.id, baseHit);
+
+                applyEventPopularity(nominee, -2);
+                return nominee;
+            });
+            applyNominationMemory(initialGameState, validReplacements, true);
+
+            let replacementIdx = 0;
+            currentNominees = currentNominees.map((hg) => {
+                if (savedIdSet.has(hg.id) && replacementIdx < validReplacements.length) {
+                    return getHouseguestById(initialGameState, validReplacements[replacementIdx++].id);
+                }
+                return getHouseguestById(initialGameState, hg.id);
+            });
+
+            replacementNominees = validReplacements;
+            const names = validReplacements.map((n) => n.preferredName(initialGameState));
+            const pluralSuffix = validReplacements.length === 1 ? " is" : "s are";
+
+            replacementSpeech = `My replacement nominee${pluralSuffix} ${listNames(names)}.`;
+            if (replaceQuote) replacementReason = replaceQuote;
+
+            currentInfo.push({
+                hoh: hohNamer,
+                pov,
+                saved: resolvedSaved,
+                replacements: validReplacements,
+                finalNominees: currentNominees,
+            });
         }
+
+        const hasReplacement = replacementNominees.length > 0;
+        const introNomText = povIsNom ? listNames([...nonPovNomNames, "I"]) : listNames(nomNames);
+
+        const finalBoxText = hasReplacement
+            ? `${listNames(replacementNominees.map((hg) => hg.preferredName(initialGameState)))} ${replacementNominees.length > 1
+                ? "give a sigh and sit down in the replacement chairs."
+                : "gives a sigh and sits down in the replacement chair."
+            }`
+            : `${listNames(currentNominees.map((hg) => hg.preferredName(initialGameState)))} remain nominated for eviction.`;
 
         sceneContent.push(
             <React.Fragment key={`veto-ceremony-stage-${index}`}>
                 {index === 0 && (
                     <>
                         <Centered>{listNames(nomNames)} each state why they should be saved.</Centered>
-                        <Portraits centered={true} houseguests={[...finalNominees]} />
+                        {getNomineePleas(finalNominees, pov, initialGameState)}
+                        <HorizontalLine />
                         <Centered>This is the Veto Ceremony.</Centered>
                     </>
                 )}
                 <Centered>
-                    {pov.preferredName()}, as the winner of the Power of Veto... please stand at the head of the room, face the nominees, and make your decision.
+                    {pov.preferredName(initialGameState)}, as the winner of the Power of Veto, please stand at the
+                    head of the room, face the nominees, and make your decision.
                 </Centered>
-                <HorizontalLine />
                 <HouseEventBox
                     imageURL={getEventBackgroundImage("Living Room")}
                     houseguests={[pov, "➡️", ...finalNominees]}
-                    text={`${povIsNom ? `${nonPovNomNames.join(", ")} and I` : listNames(nomNames)} have been nominated for eviction, 
-                    but I have the power to veto one of these nominations.`}
+                    text={`${introNomText} have been nominated for eviction, but I have the power to veto ${veto === BoomerangVeto ? "up to two of these nominations" : "one of these nominations"
+                        }.`}
                 />
-                <CenteredBold>...<br /></CenteredBold>
-                <CenteredBold>I have decided...<br /></CenteredBold>
+                <CenteredBold>
+                    ...
+                    <br />I have decided...
+                </CenteredBold>
                 <Portrait centered={true} houseguest={{ ...pov, tooltip: vetoChoice.reason }} />
-                <CenteredBold>...<br /></CenteredBold>
+                <CenteredBold>...</CenteredBold>
                 <CenteredBold noMargin={true}>{decisionText}</CenteredBold>
-                <Centered>{nameAReplacement}</Centered>
-                {replacementSpeech && <Portrait centered={true} houseguest={replacementNomineeNamer} />}
-                <CenteredBold>{replacementSpeech}</CenteredBold>
-                <Centered>{replacementReason}</Centered>
+                {nameAReplacement && <Centered>{nameAReplacement}</Centered>}
+                {replacementSpeech && (
+                    <>
+                        <Portrait
+                            centered={true}
+                            houseguest={{ ...replacementNomineeNamer, tooltip: replacementReason }}
+                        />
+                        <CenteredBold>{replacementSpeech}</CenteredBold>
+                    </>
+                )}
                 <HouseEventBox
                     imageURL={getEventBackgroundImage("Living Room")}
                     houseguests={[...currentNominees]}
-                    text={replacementNominees.length && `${replacementNominees[0].preferredName()} gives a sigh and sits down in the replacement chair.`}
+                    text={finalBoxText}
                 />
-            </React.Fragment> 
+            </React.Fragment>
         );
+
         finalNominees = currentNominees;
     });
 
-    let events = generateVetoConfessionalEvents(initialGameState, houseguests, currentInfo);
-    let postVetoEvents: JSX.Element[] = [];
-    for (const event of events) {
-        const component = houseEventBox(event);
-        if (component) postVetoEvents.push(component);
-    }
-    vetoCeremonyInformation.push(...currentInfo);
-    
+    if (!initialGameState.currentInfo.vetoInfo) initialGameState.currentInfo.vetoInfo = [];
+    initialGameState.currentInfo.vetoInfo.push(...currentInfo);
+
     povWinners.forEach(pov => getHouseguestById(initialGameState, pov.id).pov.hasVeto = false);
 
     const scene = new Scene({
@@ -201,8 +278,6 @@ export function generateVetoCeremonyScene(
         content: (
             <div>
                 {sceneContent}
-                <HorizontalLine />
-                {postVetoEvents}
                 <NextEpisodeButton />
             </div>
         ),

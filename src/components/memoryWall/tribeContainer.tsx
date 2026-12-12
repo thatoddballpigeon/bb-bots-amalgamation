@@ -3,6 +3,7 @@ import { OverlayBox } from "../layout/box";
 import { Centered } from "../layout/centered";
 import { Portraits } from "../playerPortrait/portraits";
 import { ProfileHouseguest } from "./memoryWall";
+import { getContrastColor } from "../../model/color";
 
 interface TribeContainerProps {
     hgs: ProfileHouseguest[];
@@ -15,17 +16,31 @@ export class TribeContainer extends React.Component<TribeContainerProps, {}> {
     }
 
     public render() {
-        // FIXME: note that tribe text does not appear in the specified color yet.
-        const tribeName = this.props.tribe.name;
+        const { name: tribeName, color: tribeColor } = this.props.tribe;
+        const hasValidName = Boolean(tribeName && tribeName !== "undefined");
+
         return (
             <OverlayBox
                 className={`column ${this.props.hgs.length === 1 ? "is-narrow" : ""}`}
                 key={tribeName}
-                style={{ textAlign: "center", padding: 0 }}
+                style={{
+                    textAlign: "center",
+                    padding: 0,
+                    borderTop: tribeColor ? `4px solid ${tribeColor}` : undefined,
+                }}
             >
-                {tribeName !== "undefined" && (
+                {hasValidName && (
                     <Centered>
-                        <b>{tribeName}</b>
+                        <b
+                            style={{
+                                backgroundColor: tribeColor || "transparent",
+                                color: tribeColor ? getContrastColor(tribeColor) : "inherit",
+                                padding: "4px 12px",
+                                marginBottom: "6px",
+                            }}
+                        >
+                            {tribeName}
+                        </b>
                     </Centered>
                 )}
                 <div
@@ -34,9 +49,10 @@ export class TribeContainer extends React.Component<TribeContainerProps, {}> {
                         maxWidth: this.props.hgs.length > 7 ? 800 : -1,
                     }}
                 >
-                    <Portraits houseguests={this.props.hgs} centered={true}></Portraits>
+                    <Portraits houseguests={this.props.hgs} centered={true} />
                 </div>
             </OverlayBox>
         );
     }
 }
+

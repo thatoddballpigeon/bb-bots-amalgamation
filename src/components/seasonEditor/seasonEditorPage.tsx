@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import styled from "styled-components";
 import { defaultJurySize, GameState, validateJurySize } from "../../model/gameState";
-import { cast$, getCast, newEpisode, pushToMainContentStream, season$ } from "../../subjects/subjects";
+import { cast$, displayMode$, getCast, newEpisode, pushToMainContentStream, season$ } from "../../subjects/subjects";
 import { NumericInput } from "../castingScreen/numericInput";
 import { BattleOfTheBlock } from "../episode/botbEpisode";
 import { BoomerangVetoEpisode } from "../episode/boomerangVetoEpisode";
@@ -17,7 +17,7 @@ import { TripleEvictionCad } from "../episode/tripleEvictionEpisodeCad";
 import { HasText } from "../layout/text";
 import { selectPlayer } from "../playerPortrait/selectedPortrait";
 import { Noselect } from "../playerPortrait/characterCard";
-import { PregameScreen } from "../pregameScreen/pregameScreen";
+import { PregameScreen, startPregame } from "../pregameScreen/pregameScreen";
 import { Screens } from "../topbar/topBar";
 import { SeasonEditorList, _items } from "./seasonEditorList";
 import { getEpisodeLibrary } from "./getEpisodeLibrary";
@@ -29,6 +29,8 @@ import { PersistentSplitHouse, SplitHouse } from "../episode/splitHouse";
 import { Tooltip } from "../tooltip/tooltip";
 import { BbAustralia } from "../episode/australiaEpisode";
 import { DoubleVeto } from "../episode/doubleVetoEpisode";
+import { BattleBack } from "../episode/battleBackEpisode";
+import { pregameMode } from "../../model/portraitDisplayMode";
 
 const Subheader = styled.h3`
     text-align: center;
@@ -54,6 +56,7 @@ const twists: EpisodeType[] = [
     SplitHouse,
     PersistentSplitHouse,
     BbAustralia,
+    BattleBack,
 ];
 
 let lastJurySize = defaultJurySize(16);
@@ -94,25 +97,6 @@ function getInitialTribes(): Tribe[] {
     return tribes;
 }
 
-const submit = async (jury: number, finalists: number, hohPlaysVeto: boolean): Promise<void> => {
-    lastJurySize = jury;
-    lastFinalistSize = finalists;
-    lastHoHPlaysVeto = hohPlaysVeto;
-    const initialTribes = getInitialTribes();
-    const cast = cast$.getValue();
-    cast$.next({ ...cast, options: { initialTribes } });
-
-    season$.next(getEpisodeLibrary());
-
-    // reset stuff and start a new game
-    pushToMainContentStream(<PregameScreen cast={getCast()} />, Screens.Ingame);
-    selectPlayer(null);
-    // vscode says the awaits are unnessecary here,
-    // but if you remove them then bad things happen
-    await newEpisode(null);
-    await newEpisode(new PregameEpisode(new GameState({ players: getCast(), jury, finalists, hohPlaysVeto })));
-};
-
 export function SeasonEditorPage(): JSX.Element {
     const castLength = getCast().length;
     const loadLast = castLength === lastCastLength;
@@ -127,9 +111,11 @@ export function SeasonEditorPage(): JSX.Element {
     // this is the future react wants
     useEffect(() => () => {
         lastCastLength = castLength;
-        lastJurySize = parseInt(jurySize);
-        lastFinalistSize = parseInt(finalists);
-    });
+        if (validJurySize) lastJurySize = parseInt(jurySize, 10);
+        if (validFinalists) lastFinalistSize = parseInt(finalists, 10);
+        lastHoHPlaysVeto = hohPlaysVeto;
+        lastHaveNotsEnabled = haveNotsEnabled;
+    }, [castLength, jurySize, validJurySize, finalists, validFinalists, hohPlaysVeto, haveNotsEnabled]);
     return (
         <div className="columns">
             <div className="column is-one-quarter">
@@ -291,7 +277,7 @@ export function SeasonEditorPage(): JSX.Element {
                     className="button is-success"
                     style={{ float: "right" }}
                     onClick={() => {
-                        submit(parseInt(jurySize), parseInt(finalists), hohPlaysVeto);
+                        startPregame(parseInt(jurySize), parseInt(finalists), hohPlaysVeto);
                     }}
                     disabled={!validJurySize || !validFinalists || !areTwistsValid}
                 >

@@ -31,19 +31,19 @@ export const CLASS_POP_DRIFT = {
     'Underdogs': 0.10,
 };
 export const CLASS_POP_SKEW = {
-    'Production Pets':    +4,   // the edit is on their side all season
-    'Underdogs':          +4,   // the crowd roots for them by default
-    'Comp Beasts':        +3,   // viewers reward the player who keeps winning
-    'Homemakers':         +2,   // easy to like, hard to dislike
-    'Jesters':            +2,   // comic relief buys a lot of goodwill
-    'Showmances':         +1,
+    'Production Pets': +4,   // the edit is on their side all season
+    'Underdogs': +4,   // the crowd roots for them by default
+    'Comp Beasts': +3,   // viewers reward the player who keeps winning
+    'Homemakers': +2,   // easy to like, hard to dislike
+    'Jesters': +2,   // comic relief buys a lot of goodwill
+    'Showmances': +1,
     'Social Butterflies': +1,
-    'Superfans':          +1,   // the audience is on their side
-    'Confessionalists':    0,   // pure amplifier, they earn whatever they get
-    'Strategists':        -1,   // respected more than liked
-    'Floaters':           -2,   // forgettable reads slightly negative
-    'Outcasts':           -3,
-    'Villains':           -5,
+    'Superfans': +1,   // the audience is on their side
+    'Confessionalists': 0,   // pure amplifier, they earn whatever they get
+    'Strategists': -1,   // respected more than liked
+    'Floaters': -2,   // forgettable reads slightly negative
+    'Outcasts': -3,
+    'Villains': -5,
 };
 export const POP_DRIFT_DEFAULT = 0.13;
 
@@ -118,8 +118,10 @@ export function updateEventPopularity(hero: Houseguest, amount: number) {
 
 export function applyPopularityDecay(hero: Houseguest) {
     const cls = getArchetypeClass(hero.archetype);
-    const rate = (cls && CLASS_POP_DRIFT[cls]) ?? POP_DRIFT_DEFAULT;
-    const target = 50 + ((cls && CLASS_POP_SKEW[cls]) || 0) + (fameOf(hero)?.skew ?? 0);
+    const rate = cls
+        ? (CLASS_POP_DRIFT[cls as keyof typeof CLASS_POP_DRIFT] ?? POP_DRIFT_DEFAULT)
+        : POP_DRIFT_DEFAULT;
+    const target = 50 + ((cls && CLASS_POP_SKEW[cls as keyof typeof CLASS_POP_SKEW]) || 0) + (fameOf(hero)?.skew ?? 0);
     const pop = hero.popularity;
     pop.popularity = Math.max(0, Math.min(100, pop.popularity + (target - pop.popularity) * rate));
 }

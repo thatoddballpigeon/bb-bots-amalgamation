@@ -5,7 +5,11 @@ import { ViewsBar } from "../viewsBar/viewBar";
 import { defaultContent } from "./bigBrotherEpisode";
 import { getEmoji } from "../seasonEditor/twistAdder";
 import { Houseguest } from "../../model";
-import { isNotWellDefined } from "../../utils";
+import { isWellDefined } from "../../utils";
+import { NominationInformation } from "./scenes/nominationCeremonyScene";
+import { VetoCeremonyInformation } from "./scenes/vetoCeremonyScene";
+import { EvictionInformation } from "./scenes/evictionScene";
+import { TVRatings } from "./utilities/tvRatings";
 
 export interface InitEpisode {
     scenes: Scene[];
@@ -14,6 +18,7 @@ export interface InitEpisode {
     gameState: GameState;
     initialGamestate?: GameState;
     type: EpisodeType;
+    isTwist?: boolean;
 }
 
 export class Episode {
@@ -23,6 +28,8 @@ export class Episode {
     readonly gameState: GameState; // State of the game after a phase.
     readonly initialGameState: GameState;
     readonly type: EpisodeType;
+    readonly isTwist: boolean;
+
     get render(): JSX.Element {
         const viewsBar = this.type.hideViewsBar ? null : <ViewsBar gameState={this.scenes[0].gameState} />;
         return (
@@ -40,7 +47,18 @@ export class Episode {
         this.gameState = init.gameState;
         this.initialGameState = init.initialGamestate || init.gameState;
         this.type = init.type;
+        this.isTwist = init.isTwist || false;
     }
+}
+
+export interface EpisodeInformation {
+    hohWinnerIds: number[];
+    episodeTypes: EpisodeType[];
+    tvRatings: TVRatings;
+    nomInfo?: NominationInformation[];
+    vetoInfo?: VetoCeremonyInformation[];
+    evictInfo: EvictionInformation[];
+    battleBackInfo?: { winner?: number };
 }
 
 export interface Split {
@@ -48,10 +66,58 @@ export interface Split {
     members: Set<number>;
 }
 
+export function newEvictionInfo(): EvictionInformation {
+    return {
+        nominees: [],
+        votes: [],
+        evicted: [],
+        tiebreaker: null,
+        tiebreakerTarget: [],
+        tally: []  
+    };
+}
+
+export function cloneEpisodeInformation(info: EpisodeInformation): EpisodeInformation {
+    return {
+        hohWinnerIds: [...info.hohWinnerIds],
+        episodeTypes: [...info.episodeTypes],
+        tvRatings: {
+            ...info.tvRatings,
+            demographics: info.tvRatings.demographics
+                ? { ...info.tvRatings.demographics }
+                : undefined,
+            demoOffset: info.tvRatings.demoOffset
+                ? { ...info.tvRatings.demoOffset }
+                : undefined,
+            hohIds: info.tvRatings.hohIds ? [...info.tvRatings.hohIds] : undefined,
+        },
+        nomInfo: info.nomInfo?.map((n) => ({
+            ...n,
+            nominated: [...n.nominated],
+        })),
+        vetoInfo: info.vetoInfo?.map((v) => ({
+            ...v,
+            replacements: [...v.replacements],
+            finalNominees: [...v.finalNominees],
+        })),
+        evictInfo: info.evictInfo.map((e) => ({
+            ...e,
+            nominees: [...e.nominees],
+            votes: e.votes.map((v) => ({ ...v })),
+            evicted: e.evicted ? [...e.evicted] : null,
+            tiebreakerTarget: e.tiebreakerTarget ? [...e.tiebreakerTarget] : null,
+            tally: [...e.tally],
+        })),
+        battleBackInfo: info.battleBackInfo
+            ? { ...info.battleBackInfo }
+            : undefined,
+    };
+}
+
 export function nonEvictedHouseguestsSplit(splitIndex: number | null | undefined, gameState: GameState) {
-    return isNotWellDefined(splitIndex)
-        ? nonEvictedHouseguests(gameState)
-        : getNonEvictedHgsFromSplitIndex(splitIndex, gameState);
+    return isWellDefined(splitIndex)
+        ? getNonEvictedHgsFromSplitIndex(splitIndex, gameState)
+        : nonEvictedHouseguests(gameState);
 }
 
 function getNonEvictedHgsFromSplitIndex(index: number, gameState: GameState): Houseguest[] {
@@ -80,6 +146,7 @@ export interface EpisodeType {
     readonly hideViewsBar?: boolean;
     readonly chainable?: boolean;
     readonly pseudo?: boolean;
+    readonly advancesWeek?: boolean;
     readonly name?: string;
     readonly emoji?: string;
     readonly description?: string;

@@ -1,10 +1,10 @@
-import { GameState, Houseguest, EpisodeType, Episode, nonEvictedHouseguestsSplit, nonEvictedHouseguests } from "../../model";
+import { GameState, Houseguest, EpisodeType, Episode, nonEvictedHouseguestsSplit, nonEvictedHouseguests, MutableGameState } from "../../model";
 import { generateCompetitionResultsScene } from "./scenes/competitionResultsScene";
 import { generateNomCeremonyScene } from "./scenes/nominationCeremonyScene";
 import { generateVetoPickingsScene } from "./scenes/vetoPickingsScene";
 import { generateCompetitionScene } from "./scenes/competitionScene";
 import { generateVetoCeremonyScene } from "./scenes/vetoCeremonyScene";
-import { generateHouseEventsScene } from "./scenes/houseEventsScene";
+import { generateHouseEventsScene, pushHouseEvents } from "./scenes/houseEventsScene";
 import { TieBreaker, generateEvictionScene } from "./scenes/evictionScene";
 import { NextEpisodeButton } from "../nextEpisodeButton/nextEpisodeButton";
 import React from "react";
@@ -14,15 +14,15 @@ import styled from "styled-components";
 import { weekStartTab$ } from "../../subjects/subjects";
 import { WeekStartWrapper } from "./bigBrotherWeekstartWrapper";
 import { GoldenVeto, Veto } from "./veto/veto";
-import { generateTwinTwistScene } from "./scenes/twinTwistScene";
 import { BottomBar } from "../bottomBar/bottomBar";
 
 export const BigBrotherVanilla: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n > finalists,
     eliminates: 1,
-    name: "",
+    name: "Big Brother",
     emoji: "",
     description: "",
+    advancesWeek: true,
     generate: generateBbVanilla,
 };
 
@@ -78,9 +78,9 @@ export function generateBbVanilla(initialGamestate: GameState): Episode {
     });
 }
 
-interface BBVanillaOptions {
+export interface BBVanillaOptions {
     doubleEviction?: boolean;
-    doubleVeto? : boolean;
+    doubleVeto?: boolean;
     veto: Veto | null;
     splitIndex?: number;
     nomineesCanVote?: boolean;
@@ -104,26 +104,11 @@ export function generateBBVanillaScenes(
     let nominees: Houseguest[] = [];
     let currentGameState: GameState = initialGameState;
     const scenes: Scene[] = [];
-    const doubleEviction = !!options.doubleEviction;
+    const doubleEviction = options.doubleEviction || false;
     const splitIndex = options.splitIndex;
     const previousHohCanCompete = options.previousHoHcanCompete;
 
-    if (!doubleEviction) {
-            console.time("Evicting?")
-
-        let houseEventsScene;
-        [currentGameState, houseEventsScene] = generateHouseEventsScene(
-            currentGameState, 
-            splitIndex,
-            [],
-            hohWinners,
-            nominees,
-            {}
-        );
-            console.timeEnd("Evicting?")
-
-        scenes.push(houseEventsScene);
-    }
+    currentGameState = pushHouseEvents(currentGameState, scenes, hohWinners, nominees, options, { phase: "preHoH" });
 
     let hohCompetitionScene: Scene;
     [currentGameState, hohCompetitionScene, hohWinners] = generateCompetitionScene(currentGameState, {
@@ -131,6 +116,7 @@ export function generateBBVanillaScenes(
         doubleEviction,
         splitIndex,
         previousHoHcanCompete: previousHohCanCompete,
+        winnerAmount: options.coHoH ? 2 : 1,
         coHoH: options.coHoH,
         coHohIsFinal: options.coHohIsFinal,
         customText: options.hohCompetitionCustomText,
@@ -140,9 +126,11 @@ export function generateBBVanillaScenes(
     let hohResultsScene: Scene;
     [currentGameState, hohResultsScene] = generateCompetitionResultsScene(currentGameState,
         hohWinners,
-        { compType: "HoH", doubleEviction }
+        { compType: "HoH" }
     );
     scenes.push(hohResultsScene);
+
+    currentGameState = pushHouseEvents(currentGameState, scenes, hohWinners, nominees, options, { phase: "preNomination" });
 
     let nomCeremonyScene;
     [currentGameState, nomCeremonyScene, nominees] = generateNomCeremonyScene(currentGameState,
@@ -150,6 +138,8 @@ export function generateBBVanillaScenes(
         { doubleEviction, splitIndex, thirdNominee: options.thirdNominee }
     );
     scenes.push(nomCeremonyScene);
+
+    currentGameState = pushHouseEvents(currentGameState, scenes, hohWinners, nominees, options, { phase: "preVetoComp" });
 
     return generateVetoScenesOnwards(currentGameState, hohWinners, nominees, scenes, [], options);
 }
@@ -164,8 +154,8 @@ export function generateVetoScenesOnwards(
 ) {
     const splitIndex: number | undefined = options.splitIndex;
     const veto: Veto | null = options.veto;
-    const doubleEviction: boolean = !!options.doubleEviction;
-    const doubleVeto: boolean = !!options.doubleVeto;
+    const doubleEviction: boolean = options.doubleEviction || false;
+    const doubleVeto: boolean = options.doubleVeto || false;
     const lessThan3Hgs = nonEvictedHouseguestsSplit(splitIndex, currentGameState).length <= 3;
     let povPlayers: Houseguest[] | undefined = [];
     let povWinners: Houseguest[] | undefined = [];
@@ -180,35 +170,22 @@ export function generateVetoScenesOnwards(
                 { veto, doubleEviction, splitIndex }
             );
             scenes.push(vetoPickingsScene);
-            console.time("Veto")
             let vetoCompetitionScene;
             [currentGameState, vetoCompetitionScene, povWinners] = generateCompetitionScene(
                 currentGameState,
-                { competitors: povPlayers, compType: "PoV", veto, doubleEviction, doubleVeto, splitIndex}
+                { competitors: povPlayers, compType: "PoV", veto, doubleEviction, winnerAmount: doubleVeto ? 2 : 1, splitIndex }
             );
             scenes.push(vetoCompetitionScene);
-            console.timeEnd("Veto");
 
             let vetoResultsScene;
             [currentGameState, vetoResultsScene] = generateCompetitionResultsScene(
                 currentGameState,
                 povWinners,
-                { compType: "PoV", veto, doubleEviction }
+                { compType: "PoV", veto }
             );
             scenes.push(vetoResultsScene);
 
-            if (!doubleEviction) {
-                let houseEventsScene;
-                [currentGameState, houseEventsScene] = generateHouseEventsScene(
-                    currentGameState,
-                    splitIndex,
-                    povWinners,
-                    hohWinners,
-                    nominees,
-                    { veto: true, eviction: false }
-                );
-                scenes.push(houseEventsScene);
-            }
+            currentGameState = pushHouseEvents(currentGameState, scenes, hohWinners, nominees, options, { phase: "preVetoCeremony" });
 
             if (povWinners) {
                 let vetoCeremonyScene;
@@ -223,18 +200,7 @@ export function generateVetoScenesOnwards(
             }
         }
 
-        if (!doubleEviction) {
-            let houseEventsScene;
-            [currentGameState, houseEventsScene] = generateHouseEventsScene(
-                currentGameState,
-                splitIndex,
-                [],
-                hohWinners,
-                nominees,
-                { veto: false, eviction: true }
-            );
-            scenes.push(houseEventsScene);
-        }
+        currentGameState = pushHouseEvents(currentGameState, scenes, hohWinners, nominees, options, { phase: "preEviction" } );
     }
     let evictionScene;
     [currentGameState, evictionScene] = generateEvictionScene(currentGameState, hohWinners, nominees, {
@@ -246,19 +212,5 @@ export function generateVetoScenesOnwards(
         tieBreaker: options.tieBreaker && options.tieBreaker(povWinners[0]),
     });
     scenes.push(evictionScene);
-
-    let twinTwistScene = generateTwinTwist(currentGameState);
-    if (twinTwistScene) scenes.push(twinTwistScene);
     return { gameState: currentGameState, scenes }
-}
-
-export function generateTwinTwist(gameState: GameState): Scene | null {
-    const pendingTwins = nonEvictedHouseguests(gameState).filter(c => {
-        const secretTwin = c.secretTwin;
-        return secretTwin.isTwin && !secretTwin.isPrimaryTwin && !secretTwin.twinEntryCancelled && c.isHidden &&
-        secretTwin.twinEntryEpisode === gameState.episode;
-    });
-    let scene: Scene | null = null;
-    if (pendingTwins.length > 0) [gameState, scene] = generateTwinTwistScene(gameState, pendingTwins);
-    return scene;
 }

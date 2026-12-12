@@ -55,7 +55,7 @@ export interface CharacterCardProps {
 const handleStopPropagation = (e: React.MouseEvent) => e.stopPropagation();
 
 export const CharacterCard = React.memo(function CharacterCard({
-    player, // Read directly from the encapsulated player object prop
+    player,
     index,
     selected,
     handlers,

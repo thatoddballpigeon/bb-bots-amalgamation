@@ -2,11 +2,10 @@ import { GameState } from "../../model";
 import { generateBBVanillaScenes } from "./bigBrotherEpisode";
 import { EpisodeType, Episode } from "./episodes";
 
-let offset = 1;
-
 export const NoVeto: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n >= finalists + 1,
     eliminates: 1,
+    advancesWeek: true,
     emoji: "🚫",
     name: "No Power of Veto",
     description: "A week without a veto.",

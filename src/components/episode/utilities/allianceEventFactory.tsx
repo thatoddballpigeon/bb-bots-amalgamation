@@ -1,5 +1,5 @@
 import React from "react";
-import { GameState, getHouseguestById, hgPreferredName, Houseguest } from "../../../model";
+import { GameState, Houseguest, MutableGameState } from "../../../model";
 import { AllianceEvent, checkGroupAllianceFormation, checkShowmanceFormation } from "../../../utils/alliances";
 import { listNames } from "../../../utils/listStrings";
 import { CenteredBold } from "../../layout/centered";
@@ -15,49 +15,51 @@ interface AllianceEventsOptions {
 export let allianceEvents: AllianceEvent[] = [];
 let id = 0;
 
-export function generateAllianceEvents(splitIndex: number | null | undefined, gameState: GameState) {
-    checkGroupAllianceFormation(splitIndex, gameState);
-    checkShowmanceFormation(splitIndex, gameState);
+export function generateAllianceEvents(splitIndex: number | null | undefined, gameState: MutableGameState) {
+    allianceEvents.push(...checkGroupAllianceFormation(splitIndex, gameState));
+    const showmanceEvent = checkShowmanceFormation(splitIndex, gameState);
+    if (showmanceEvent) allianceEvents.push(showmanceEvent);
+    
     if (!allianceEvents?.length) return '';
     let i = 0;
     const avHtml = (c: Houseguest, opts: AllianceEventsOptions) => {
         i++;
         const opacity = opts.dim ? 0.35 : 1;
         const border = opts.initiator ? '2px solid #a78bfa' : opts.campaigner ? '2px solid #4ade80' : opts.dim ? '2px solid rgba(255,61,107,0.15)' : '2px solid rgba(255,61,107,0.4)';
-        return <div key={`alliance-event-${id}`}
+        return <div key={`alliance-event-week-${gameState.week}-${i}`}
+            style={{
+                width: '28px',
+                height: '28px',
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, #c2185b, #120d22)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.65rem',
+                fontWeight: 700,
+                color: '#ff80ab',
+                overflow: 'hidden',
+                flexShrink: 0,
+            }}
+            title={
+                opts.pusher
+                    ? `${c.preferredName(gameState)} (pushing)`
+                    : opts.dim
+                        ? `${c.preferredName(gameState)} (on the fence)`
+                        : c.preferredName(gameState)
+            }
+        >
+            <img
+                src={c.imageURL}
                 style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #c2185b, #120d22)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.65rem',
-                    fontWeight: 700,
-                    color: '#ff80ab',
-                    overflow: 'hidden',
-                    flexShrink: 0,
-                }} 
-                title={
-                    opts.pusher 
-                        ? `${c.preferredName()} (pushing)` 
-                        : opts.dim 
-                        ? `${c.preferredName()} (on the fence)` 
-                        : c.preferredName()
-                    }
-                >
-                <img 
-                    src={c.imageURL} 
-                    style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        objectPosition: "top"
-                    }} 
-                    alt={c.preferredName ? c.preferredName() : ''}
-                />
-            </div>
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    objectPosition: "top"
+                }}
+                alt={c.preferredName ? c.preferredName(gameState) : ''}
+            />
+        </div>
     };
     const rows = allianceEvents.map(evt => {
         const al = evt.alliance;
@@ -69,15 +71,15 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
             const declined = (evt.declined || []).map(hg => gameState.houseguests.find(c => c.id === hg.id)).filter(Boolean);
             const declinedAvatars = declined.filter((c): c is Houseguest => !!c).map(c => avHtml(c, { dim: true }));
             const sep = declined.length ? (
-                <div 
+                <div
                     style={{
-                    width: '1px',
-                    background: 'rgba(255, 255, 255, 0.1)',
-                    margin: '0 4px',
-                    alignSelf: 'stretch'
-                    }} 
+                        width: '1px',
+                        background: 'rgba(255, 255, 255, 0.1)',
+                        margin: '0 4px',
+                        alignSelf: 'stretch'
+                    }}
                 />
-                ) : null;
+            ) : null;
 
             avatarsHtml = <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                 {sorted.map((c, i) => avHtml(c, i === 0 && initiator ? { initiator: true } : {}))}
@@ -98,9 +100,9 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
                     : `${al.name}. Something's clearly happening there.`;
             } else {
                 label = 'Alliance Formed';
-                const declinedNote = declined.length ? ` ${declined.map(c => c?.preferredName()).join(', ')} declined.` : '';
+                const declinedNote = declined.length ? ` ${declined.map(c => c?.preferredName(gameState)).join(', ')} declined.` : '';
                 detail = (initiator
-                    ? `${al.name}. ${initiator.preferredName()} pulled this group together.`
+                    ? `${al.name}. ${initiator.preferredName(gameState)} pulled this group together.`
                     : al.name) + declinedNote;
             }
         } else if (evt.type === 'invite_failed') {
@@ -110,21 +112,21 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
                 {declined
                     .filter((c): c is Houseguest => !!c)
                     .map((c) => avHtml(c, { dim: true }))}
-                </div>
-            ;
+            </div>
+                ;
             if (al.isShowmance) {
                 label = 'Showmance Didn\'t Happen';
                 detail = declined.length
-                    ? `${listNames(declined.filter((c): c is Houseguest => !!c).map(c => c.preferredName())) ?? ''} wasn't feeling it. Nothing came of it.`
+                    ? `${listNames(declined.filter((c): c is Houseguest => !!c).map(c => c.preferredName(gameState))) ?? ''} wasn't feeling it. Nothing came of it.`
                     : `It didn't come together.`;
             } else {
                 label = 'Alliance Failed';
                 detail = declined
-                    ? `${listNames(declined.filter((c): c is Houseguest => !!c).map(c => c.preferredName()))} turned down ${`${initiator?.preferredName()}'s` || 'the'} offer. The alliance never formed.`
+                    ? `${listNames(declined.filter((c): c is Houseguest => !!c).map(c => c.preferredName(gameState)))} turned down ${`${initiator?.preferredName(gameState)}'s` || 'the'} offer. The alliance never formed.`
                     : `Not enough members accepted. The alliance never formed.`;
             }
         } else if (evt.type === 'member_recruited') {
-            const joined  = (evt.joined || []).map(hg => gameState.houseguests.find(c => c.id === hg.id)).filter(Boolean);
+            const joined = (evt.joined || []).map(hg => gameState.houseguests.find(c => c.id === hg.id)).filter(Boolean);
             const declined = (evt.declined || []).map(hg => gameState.houseguests.find(c => c.id === hg.id)).filter(Boolean);
             const declinedAvatars = declined.filter((c): c is Houseguest => !!c).map(c => avHtml(c, { dim: true }));
             const sep = declined.length ? `<div style="width:1px;background:rgba(255,255,255,0.1);margin:0 4px;align-self:stretch;"></div>` : '';
@@ -137,22 +139,21 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
             </div>;
             if (joined.length && declined.length) {
                 label = 'Recruited';
-                detail = `${joined.map(c => c?.preferredName()).join(', ')} joined ${al.name}. ${declined.map(c => c?.preferredName()).join(', ')} declined.`;
+                detail = `${joined.map(c => c?.preferredName(gameState)).join(', ')} joined ${al.name}. ${declined.map(c => c?.preferredName(gameState)).join(', ')} declined.`;
             } else if (joined.length && evt.defected) {
-                // Same event shape, different story: this player was just thrown out of their own
-                // alliance and got taken in here rather than ending up aligned with nobody.
-                const _who = joined.map(c => c?.preferredName()).join(', ');
-                const _spn = (gameState.houseguests.find(c => c.id === evt.initiator?.id)?.preferredName() || '');
+                // Thrown out and defected. Boo hoo...
+                const _who = joined.map(c => c?.preferredName(gameState)).join(', ');
+                const _spn = (gameState.houseguests.find(c => c.id === evt.initiator?.id)?.preferredName(gameState) || '');
                 label = 'Defected';
                 detail = _spn
                     ? `${_who} burned their own alliance and ${_spn} took them into ${al.name}.`
                     : `${_who} burned their own alliance and landed in ${al.name}.`;
             } else if (joined.length) {
                 label = 'Recruited';
-                detail = `${joined.map(c => c?.preferredName()).join(', ')} joined ${al.name}.`;
+                detail = `${joined.map(c => c?.preferredName(gameState)).join(', ')} joined ${al.name}.`;
             } else {
                 label = 'Invite Declined';
-                detail = `${declined.map(c => c?.preferredName()).join(', ')} turned down the invite to ${al.name}.`;
+                detail = `${declined.map(c => c?.preferredName(gameState)).join(', ')} turned down the invite to ${al.name}.`;
             }
         } else if (evt.type === 'member_removed') {
             const removed = gameState.houseguests.find(c => c.id === evt.removed);
@@ -161,7 +162,7 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
                 {members.map((c: Houseguest) => avHtml(c, {}))}
             </div>;
             label = 'Betrayal';
-            detail = `${removed?.preferredName() || 'A member'} was removed from ${al.name} after nominating an ally.`;
+            detail = `${removed?.preferredName(gameState) || 'A member'} was removed from ${al.name} after nominating an ally.`;
         } else if (evt.type === 'dissolved') {
             const members = (gameState.houseguests || []).filter(c => al.members.includes(c.id));
             avatarsHtml = <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
@@ -204,18 +205,18 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
                 };
 
                 const img = c.imageURL ? (
-                    <img 
-                    src={c.imageURL} 
-                    alt={c.preferredName()}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
+                    <img
+                        src={c.imageURL}
+                        alt={c.preferredName(gameState)}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
                 ) : (
-                    (c?.preferredName() || '?')[0]
+                    (c?.preferredName(gameState) || '?')[0]
                 );
 
                 return (
-                    <div key={`nom-${idx}`} style={s} title={`${c.preferredName()} (nominated)`}>
-                    {img}
+                    <div key={`nom-${idx}`} style={s} title={`${c.preferredName(gameState)} (nominated)`}>
+                        {img}
                     </div>
                 );
             });
@@ -244,8 +245,8 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
             detail = evt.detail || `${al.name} has a target this week.`;
         }
         const isFormed = evt.type === 'formed';
-        // Showmances are the same feed/array as alliances, just recolored cyan with a heart
-        // marker so they read as a distinct romantic category, not a strategic one.
+
+        // FOR SHOWMANCES!!!
         const isShowmance = !!al?.isShowmance;
         const accent = isShowmance ? "" : '#ff3d6b';
         const nameColor = isShowmance ? 'rgba(34,211,238,0.7)' : 'rgba(255,128,171,0.6)';
@@ -292,7 +293,7 @@ export function generateAllianceEvents(splitIndex: number | null | undefined, ga
     allianceEvents = [];
     return <div style={{ marginTop: "32px" }}>
         <HorizontalLine />
-        <CenteredBold style={{fontSize: "20px"}}>ALLIANCES</CenteredBold>
+        <CenteredBold style={{ fontSize: "20px" }}>ALLIANCES</CenteredBold>
         <div style={{
             display: 'flex',
             flexDirection: 'column',

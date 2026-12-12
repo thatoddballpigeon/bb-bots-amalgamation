@@ -1,9 +1,9 @@
 import { Houseguest } from "./houseguest";
 import { PlayerProfile } from "./playerProfile";
 import _ from "lodash";
-import { computeTraits, linear_transform, randomInt, Relationships } from "../utils";
+import { firstImpressions, linear_transform, randomInt, Relationships } from "../utils";
 import { EpisodeLog } from "./logging/episodeLog";
-import { Split } from "../components/episode/episodes";
+import { cloneEpisodeInformation, EpisodeInformation, newEvictionInfo, Split } from "../components/episode/episodes";
 import { Alliances } from "../utils/alliances";
 import { HouseguestMemory } from "./logging/episodeMemory";
 import { Convictions } from "../utils/ai/convictions";
@@ -27,21 +27,6 @@ export function randomPlayer(inclusions: Houseguest[], exclusions: Houseguest[] 
     return options[choice];
 }
 
-export function hgPreferredName(houseguest: Houseguest, fullName?: boolean): string {
-    return fullName ? houseguest.name.join(" ") : houseguest.alias || houseguest.name[0];
-}
-
-export function hgPronoun(houseguest: Houseguest, type?: number): string {
-    switch (houseguest.gender) {
-        case "Female":
-            return type === 0 ? "she" : type === 1 || type === 3 ? "her" : type === 2 ? "hers" : type === 4 ? "she's" : "herself";
-        case "Male":
-            return type === 0 ? "he" : type === 1 || type === 2 ? "his" : type === 3 ? "him" : type === 4 ? "he's" : "himself";
-        default:
-            return type === 0 ? "they" : type === 1 ? "their" : type === 2 ? "theirs" : type === 3 ? "them" : type === 4 ? "they're" : "themselves";
-    }
-}
-
 export function nonEvictedHouseguests(gameState: GameState): Houseguest[] {
     return [...gameState.nonEvictedHouseguests.entries()].map(([_, id]) => getHouseguestById(gameState, id));
 }
@@ -50,7 +35,7 @@ export function getJurors(gameState: GameState): Houseguest[] {
     return gameState.houseguests.filter((hg) => hg.isJury);
 }
 
-export function inJury(gameState: GameState): Boolean {
+export function inJury(gameState: GameState): boolean {
     return gameState.remainingPlayers - (gameState.finalFinalistsSize() - 1) <= gameState.finalJurySize();
 }
 
@@ -61,36 +46,43 @@ export function calculatePopularity(gameState: GameState, hero: Houseguest, hous
     house.forEach((houseguest) => {
         if (houseguest.id !== targetId) {
             count++;
-            sum += houseguest.relationshipWith(gameState, hero) / 100;
+            sum += houseguest.relationshipWith(gameState, hero);
         }
     });
     return count === 0 ? 0 : sum / count;
 }
 
-export function calculateThreatScore(gameState: GameState, hero: Houseguest, perceptor?: Houseguest) {
+export function calculateThreatScore(gameState: GameState, hero: Houseguest, perceptor?: Houseguest, baseThreat?: number) {
     const compWins = hero.hoh.hohWins + hero.pov.povWins;
-    const statWeight = Math.min(0.25 + compWins * 0.18, 1.0);
-    const rawStats = (hero.stats.physical + hero.stats.mental + hero.stats.endurance) * statWeight;
 
-    let threat = rawStats + (compWins * 2);
+    let threat = baseThreat ?? Math.min(60, compWins * 14);
 
+    const showmance = gameState.alliances.find(s => s.isActive && s.isShowmance && s.members.includes(hero.id));
+    if (showmance) {
+        const episodesSinceFormation = Math.min(8, Math.max(1, gameState.week - (showmance.weekFormed || 1)));
+        threat += episodesSinceFormation * 2.5;
+    }
     if (perceptor) {
-        const traits = perceptor.traits, personality = perceptor.personality;
+        const traits = perceptor.traits
+        const personality = perceptor.personality;
         const relationship = perceptor.relationshipWith(gameState, hero);
         const clampedStrength = Math.max(-100, Math.min(100, relationship));
-        const multiplier = linear_transform(clampedStrength, -100, 100, 2, 0.2);
+
+        const coldEye = Math.max(0, traits[5]) * 0.5 + Math.max(0, -traits[1]) * 0.5;
+        const rawMultiplier = linear_transform(clampedStrength, -100, 100, 1.35, 0.65);
+        const multiplier = rawMultiplier + (1 - rawMultiplier) * Math.min(1, coldEye);
         threat *= multiplier;
 
-        const fearFactor = personality === "Neurotic" ? randomInt(2, 4) :
-        personality === "Weak-willed" ? 4.5 : 5;
-        if (fearFactor < 5) { 
-            const fearAmplifier = (5 - fearFactor) * 0.15; // Up to 60% reduction for very fearful players
-            threat *= (1 + fearAmplifier);
+        if (personality === "Neurotic") {
+            const seed = Math.abs(gameState.week * 31 + perceptor.id * 17 + hero.id * 13) % 5;
+            threat *= 1 + seed * 0.06;
+        } else if (personality === "Weak-willed") {
+            threat *= 0.94;
         }
 
         const loyalty = traits[1];
         if ((loyalty > 0.2 || personality === "Loyal Ally") && relationship >= 60 && compWins > 0) {
-            threat *= 0.3; // 70% reduction for loyal players protecting liked challenge winners
+            threat *= 0.6;
         }
 
         if (perceptor.archetype === "Paranoid" || -traits[6] > 0.4) {
@@ -98,15 +90,7 @@ export function calculateThreatScore(gameState: GameState, hero: Houseguest, per
         }
     }
 
-    const activeShowmances = gameState.alliances.filter(s => s.isActive && s.isShowmance);
-    const showmance = activeShowmances.find(s => s.members.includes(hero.id));
-    if (showmance) {
-        const episodesSinceFormation = gameState.episode - (showmance.episodeFormed || 1);
-        const showmanceThreatBonus = episodesSinceFormation * 2;
-        threat += showmanceThreatBonus;
-    }
-
-    return Math.max(0, Math.min(threat, 100));
+    return threat < 0 ? 0 : threat > 100 ? 100 : threat;
 }
 
 export function defaultJurySize(castSize: number): number {
@@ -129,6 +113,18 @@ class _GameState {
     public haveNotsEnabled: boolean = false;
     public split: Split[] = [];
 
+    public toSceneSnapshot(): GameState {
+        const snap = new GameState(this as unknown as GameState);
+        (snap as any).relationships = {};
+        (snap as any).memory = {
+            lobbyingLog: [],
+            whispers: [],
+            alignmentChecks: [],
+            allianceTargets: [],
+            episodeRelDelta: [],
+        };
+        return snap;
+    }
     public finalJurySize() {
         return this.jurors;
     }
@@ -137,9 +133,7 @@ class _GameState {
     }
 
     set jurySize(j: number) {
-        if (!validateJurySize(j, this.houseguests.length)) {
-            return;
-        }
+        if (!validateJurySize(j, this.houseguests.length)) return;
         this.jurors = j;
     }
     set finalistSize(f: number) {
@@ -158,42 +152,70 @@ interface InitGameState {
 }
 
 export class GameState extends _GameState {
-    // State of the game after a phase.
-
     readonly houseguestCache: { [id: number]: Houseguest } = {};
     readonly nonEvictedHouseguests: Set<number> = new Set<number>();
     readonly remainingPlayers: number = 0;
     readonly episode: number = 0;
+    readonly week: number = 1;
     readonly previousHOH: Houseguest[] = [];
     readonly log: EpisodeLog[][] = [];
+    readonly information: EpisodeInformation[] = [];
     readonly alliances: Alliances[] = [];
     readonly relationships: Record<number, Record<number, Relationships>> = {};
     readonly convictions: Convictions[][] = [];
     readonly timeOfDay: string = "sunrise";
-    readonly memory: HouseguestMemory = { lobbyingLog: [], whispers: [], alignmentChecks: [], allianceTargets: [], episodeRelDelta: [] };
+    readonly memory: HouseguestMemory = new HouseguestMemory();
 
-    public week: number = 0;
+    public episodeIndex: number = 0;
+
     get currentLog(): EpisodeLog {
-        if (!this.log[this.episode]) return new EpisodeLog();
-        return this.log[this.episode][this.week];
+        if (!this.log[this.episode]) this.log[this.episode] = [new EpisodeLog()];
+        if (!this.log[this.episode][this.episodeIndex]) this.log[this.episode][this.episodeIndex] = new EpisodeLog();
+        return this.log[this.episode][this.episodeIndex];
+    }
+
+    get currentInfo(): EpisodeInformation {
+        if (!this.information[this.episode]) {
+            this.information[this.episode] = {
+                tvRatings: {},
+                hohWinnerIds: [],
+                episodeTypes: [],
+                evictInfo: [newEvictionInfo()],
+            };
+        }
+        return this.information[this.episode];
     }
 
     public incrementLogIndex() {
-        this.week++;
+        this.episodeIndex++;
         this.log[this.episode].push(new EpisodeLog());
     }
+
     public resetLogIndex() {
-        this.week = 0;
+        this.episodeIndex = 0;
     }
 
-    public constructor(init: InitGameState | GameState) {
+    public toSceneSnapshot(): GameState {
+        const snap = new GameState(this);
+        (snap as any).relationships = {};
+        (snap as any).memory = {
+            lobbyingLog: [],
+            whispers: [],
+            alignmentChecks: [],
+            allianceTargets: [],
+            episodeRelDelta: [],
+        };
+        return snap;
+    }
+
+    public constructor(init: InitGameState | GameState | MutableGameState) {
         super();
         if (init instanceof GameState || init instanceof MutableGameState) {
             Object.assign(this, init);
         } else {
             const _init = init as InitGameState;
             const profiles = _init.players;
-            this.remainingPlayers = profiles.length;
+            this.remainingPlayers = profiles.filter(p => !p.intruder.isIntruder).length;
             profiles.forEach((profile, i) => {
                 const hg: Houseguest = new Houseguest({
                     ...profile,
@@ -205,14 +227,18 @@ export class GameState extends _GameState {
             });
             this.jurySize = _init.jury;
             this.finalistSize = _init.finalists;
-            this.hohPlaysVeto = _init.hohPlaysVeto === false ? false : true;
-            this.haveNotsEnabled = _init.haveNotsEnabled === false ? false : true;
+            this.hohPlaysVeto = _init.hohPlaysVeto !== false;
+            this.haveNotsEnabled = _init.haveNotsEnabled === true;
+
+            firstImpressions(this);
         }
         if (!this.finalJurySize()) this.jurySize = defaultJurySize(this.houseguests.length);
         if (!this.finalFinalistsSize()) this.finalistSize = 3;
     }
 }
 
+// this right HERE was the biggest contribution to slowness. i got rid of lodash's slow clonedeep and decided to spread
+// EVERYTHING like crazy. messy, and prolly couldve used like... Immer, so i heard? whatever, it gets the job done
 export class MutableGameState extends _GameState {
     public houseguestCache: { [id: number]: Houseguest } = {};
     readonly nonEvictedHouseguests: Set<number> = new Set<number>();
@@ -224,25 +250,139 @@ export class MutableGameState extends _GameState {
     public relationships: Record<number, Record<number, Relationships>> = {};
     public convictions: Convictions[][] = [];
     public log: EpisodeLog[][] = [];
-    public memory: HouseguestMemory = { lobbyingLog: [], whispers: [], alignmentChecks: [], allianceTargets: [], episodeRelDelta: [] };
-    
-    public week: number = 0;
+    public information: EpisodeInformation[] = [];
+    public memory: HouseguestMemory = new HouseguestMemory();
+
+    public episodeIndex: number = 0;
+    public week: number = 1;
+
     get currentLog(): EpisodeLog {
-        if (!this.log[this.episode]) return new EpisodeLog();
-        return this.log[this.episode][this.week];
+        if (!this.log[this.episode]) this.log[this.episode] = [new EpisodeLog()];
+        if (!this.log[this.episode][this.episodeIndex]) this.log[this.episode][this.episodeIndex] = new EpisodeLog();
+        return this.log[this.episode][this.episodeIndex];
+    }
+
+    get currentInfo(): EpisodeInformation {
+        if (!this.information[this.episode]) {
+            this.information[this.episode] = {
+                tvRatings: {},
+                hohWinnerIds: [],
+                episodeTypes: [],
+                evictInfo: [newEvictionInfo()],
+            };
+        }
+        return this.information[this.episode];
     }
 
     public incrementLogIndex() {
-        this.week++;
+        this.episodeIndex++;
         this.log[this.episode].push(new EpisodeLog());
     }
+
     public resetLogIndex() {
-        this.week = 0;
+        this.episodeIndex = 0;
+        this.memory.allianceTargets = [];
+        this.memory.lobbyingLog = {};
+        this.memory.whispers = {};
+        this.memory.alignmentChecks = [];
+        this.memory.episodeRelDelta = {};
     }
 
     public constructor(init: GameState | MutableGameState) {
         super();
-        const copy = _.cloneDeep(init);
-        Object.assign(this, copy);
+        this.hohPlaysVeto = init.hohPlaysVeto;
+        this.haveNotsEnabled = init.haveNotsEnabled;
+        this.split = init.split ? [...init.split] : [];
+
+        this.timeOfDay = init.timeOfDay;
+        this.remainingPlayers = init.remainingPlayers;
+        this.episode = init.episode;
+        this.episodeIndex = init.episodeIndex;
+        this.week = init.week;
+
+        this.houseguestCache = {};
+        for (let i = 0; i < init.houseguests.length; i++) {
+            const clonedHg = cloneHouseguest(init.houseguests[i]);
+            this.houseguests.push(clonedHg);
+            this.houseguestCache[clonedHg.id] = clonedHg;
+        }
+        this.nonEvictedHouseguests = new Set(init.nonEvictedHouseguests);
+
+        this.previousHOH = init.previousHOH.map(h => this.houseguestCache[h.id] ?? h);
+        this.alliances = init.alliances.map(al => ({ ...al, members: [...al.members] }));
+
+        this.relationships = { ...init.relationships };
+
+        this.convictions = (init.convictions ?? []).map(row =>
+            row ? row.map(c => (c ? { ...c } : c)) : []
+        );
+
+        this.log = [...init.log];
+        if (this.log[this.episode]) {
+            this.log[this.episode] = [...this.log[this.episode]];
+            const currentWeekLog = this.log[this.episode][this.episodeIndex];
+            if (currentWeekLog) this.log[this.episode][this.episodeIndex] = currentWeekLog.clone();
+        }
+
+        this.information = [...init.information];
+        if (this.information[this.episode]) {
+            this.information[this.episode] = cloneEpisodeInformation(this.information[this.episode]);
+        }
+
+        this.memory = init.memory.clone();
+
+        this.jurySize = init.finalJurySize();
+        this.finalistSize = init.finalFinalistsSize();
     }
 }
+
+export function cloneHouseguest(src: Houseguest): Houseguest {
+    const copy = Object.create(Object.getPrototypeOf(src)) as Houseguest;
+
+    // PlayerProfile stuff
+    copy.imageURL = src.imageURL;
+    copy.name = [...src.name];
+    copy.alias = src.alias;
+    copy.gender = src.gender;
+    copy.age = src.age;
+    copy.hometown = src.hometown;
+    copy.occupation = src.occupation;
+    copy.personality = src.personality;
+    copy.archetype = src.archetype;
+    copy.quote = src.quote;
+    copy.stats = { ...src.stats };
+    copy.traits = [...src.traits];
+    copy.disableShowmances = src.disableShowmances;
+    copy.attractedTo = [...src.attractedTo];
+    copy.intruder = { ...src.intruder };
+    copy.secretTwin = { ...src.secretTwin };
+    copy.popularity = { ...src.popularity };
+    copy.castingScreenId = src.castingScreenId;
+
+    // Houseguest stuff
+    copy.hoh = { ...src.hoh, nominated: [...src.hoh.nominated] };
+    copy.pov = { ...src.pov, saved: [...src.pov.saved], replacements: [...src.pov.replacements] };
+    copy.nominee = { ...src.nominee, nominatedBy: [...src.nominee.nominatedBy] };
+    copy.buffs = {
+        stats: src.buffs.stats ? { ...src.buffs.stats } : src.buffs.stats,
+    };
+    (copy as { superiors: { [id: number]: number } }).superiors = { ...src.superiors };
+    (copy as { id: number }).id = src.id;
+    copy.tribe = src.tribe ? { ...src.tribe } : undefined;
+    copy.isEvicted = src.isEvicted;
+    copy.isJury = src.isJury;
+    copy.isHaveNot = src.isHaveNot;
+    copy.isHidden = src.isHidden;
+    copy.nominations = src.nominations;
+    copy.housePopularity = src.housePopularity;
+    copy.deltaPopularity = src.deltaPopularity;
+    copy.previousPopularity = src.previousPopularity;
+    copy.powerRanking = src.powerRanking;
+    copy.friends = src.friends;
+    copy.enemies = src.enemies;
+    copy.targetingMe = src.targetingMe;
+    copy.location = src.location;
+
+    return copy;
+}
+

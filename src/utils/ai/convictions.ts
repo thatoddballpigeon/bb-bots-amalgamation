@@ -1,5 +1,4 @@
 import { GameState, getHouseguestById, Houseguest } from "../../model";
-import { isNotNull } from "../utilities";
 
 export interface ConvictionMap {
     [id: number]: Convictions;

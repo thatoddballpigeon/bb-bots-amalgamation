@@ -84,10 +84,11 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
     gameState.houseguests.forEach((hg, i) => {
         houseguestCells[hg.id] = [
             <GrayCell key={`hg-name---${i}`}>
-                <CenteredBold noMargin={true}>{hg.name}</CenteredBold>
+                <CenteredBold noMargin={true}>{hg.preferredName(gameState, true)}</CenteredBold>
             </GrayCell>,
         ];
     });
+    const hiddenOrder: number[] = [];
     const evictionOrder: [number, number][] = [];
     const topRowCells: JSX.Element[] = [];
     const preVetoCells: JSX.Element[] = [];
@@ -115,7 +116,6 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
             }
             if (!log) return;
             log.evicted.forEach((evicted) => evictionOrder.push([evicted, week]));
-
             if (log.runnerUp !== undefined) evictionOrder.push([log.runnerUp, week]);
             if (log.winner !== undefined) evictionOrder.push([log.winner, week]);
             // add each of the votes to the houseguest cells
@@ -130,7 +130,7 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
                 houseguestCells[log.runnerUp].push(new RunnerUpVote().render(gameState));
                 evictedCells.push(
                     <RunnerUpCell key={"runnerUp"}>
-                        <CenteredBold noMargin={true}>{getHouseguestById(gameState, log.runnerUp).name}</CenteredBold>
+                        <CenteredBold noMargin={true}>{getHouseguestById(gameState, log.runnerUp).preferredName(gameState, true)}</CenteredBold>
                         <Centered noMargin={true}>
                             <small>Finalist</small>
                         </Centered>
@@ -138,7 +138,7 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
                 );
                 winnerCells.push(
                     <WinnerCell key={"winner"}>
-                        <CenteredBold noMargin={true}>{getHouseguestById(gameState, log.winner).name}</CenteredBold>
+                        <CenteredBold noMargin={true}>{getHouseguestById(gameState, log.winner).preferredName(gameState, true)}</CenteredBold>
                         <Centered noMargin={true}>
                             <small>Winner</small>
                         </Centered>
@@ -152,6 +152,8 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
             }
         });
     });
+    const hidden = gameState.houseguests.filter(hg => hg.intruder.isIntruder || (hg.secretTwin.isTwin && !hg.secretTwin.isPrimaryTwin));
+    hidden.map(hg => hg.id).forEach((hidden) => hiddenOrder.push(hidden));
     preVetoCells.push(
         <White key={`preveto--finale`} rowSpan={3}>
             <CenteredItallic noMargin={true}>(none)</CenteredItallic>
@@ -165,33 +167,112 @@ export function generateVotingTable(gameState: GameState): JSX.Element {
 
     const houseguestRows: JSX.Element[] = [];
     const evictedRow = <tr>{evictedCells}</tr>;
-    let desiredLength = -1;
-    evictionOrder.reverse().forEach(([id, week], i) => {
-        if (i === 0) desiredLength = houseguestCells[id].length;
-        if (i > 1) {
-            const weekText = i === 2 ? "(Finale)" : `(Episode ${week})`;
-            const evicted = (
-                <Evicted
-                    colSpan={desiredLength - houseguestCells[id].length}
-                    key={`evicted-week-${weekText}-${i}`}
-                >
-                    <CenteredItallic noMargin={true}>Evicted</CenteredItallic>
-                    <CenteredItallic noMargin={true}>
-                        <small>{weekText}</small>
-                    </CenteredItallic>
-                </Evicted>
-            );
-            if (!getHouseguestById(gameState, id).isJury) {
-                houseguestCells[id].push(evicted); // not jury, they dead
-            } else {
-                const tempList = houseguestCells[id].slice(0, -1);
-                tempList.push(evicted);
-                tempList.push(houseguestCells[id][houseguestCells[id].length - 1]);
-                houseguestCells[id] = tempList;
+
+    // i need to redo this table. AGAIN
+    const getEntryWeek = (id: number) => {
+        const hg = getHouseguestById(gameState, id);
+        const { intruder, secretTwin } = hg;
+        if (intruder.isIntruder) return intruder.introWeek;
+        if (secretTwin.isTwin || secretTwin.isPrimaryTwin) return (secretTwin.twinEntryEpisode ?? 5);
+        return null;
+    };
+    const getRowColSpan = (cells: React.ReactElement[]): number =>
+        cells.reduce((total, cell) => total + (Number(cell?.props?.colSpan) || 1), 0);
+    const getPreEntryColSpan = (entryWeek: number): number => {
+        if (entryWeek <= 1) return 0;
+        return topRowCells
+            .slice(0, entryWeek)
+            .reduce((sum, cell) => sum + (Number(cell?.props?.colSpan) || 1), 0);
+    };
+
+    const evictedIds = new Set<number>(evictionOrder.map(([id]) => id));
+    const hiddenIds = new Set<number>(hiddenOrder.filter((id) => !evictedIds.has(id)));
+
+    const allHouseguestIds = new Set<number>([...hiddenIds, ...evictedIds]);
+    allHouseguestIds.forEach((id, i) => {
+        const hg = getHouseguestById(gameState, id);
+        const entryWeek = getEntryWeek(id);
+        if (!entryWeek || entryWeek <= 1 || !houseguestCells[id]) return;
+
+        if (hg.intruder.isIntruder) {
+            const dynamicColSpan = getPreEntryColSpan(entryWeek);
+            if (dynamicColSpan > 0) {
+                const notEligible = (
+                    <NotEligibleCell colSpan={dynamicColSpan} key={`not-eligible-episode-${id}-${i}`}>
+                        <CenteredItallic noMargin={true}>Hidden</CenteredItallic>
+                        <CenteredItallic noMargin={true}>
+                            <small>(Intruder)</small>
+                        </CenteredItallic>
+                    </NotEligibleCell>
+                );
+                houseguestCells[id].splice(1, 0, notEligible);
+            }
+        } else if (hg.secretTwin.isTwin || hg.secretTwin.isPrimaryTwin) {
+            const entryEpisode = hg.secretTwin.twinEntryEpisode ?? 5;
+            const isPrimary = hg.secretTwin.isPrimaryTwin;
+            let cellIndex = 1;
+
+            for (let ep = 1; ep < entryEpisode; ep++) {
+                const epColSpan = Number(topRowCells[ep]?.props?.colSpan) || 1;
+                const isSwappedOut = isPrimary ? ep % 2 === 0 : ep % 2 === 1;
+
+                if (isSwappedOut && cellIndex < houseguestCells[id].length) {
+                    const swappedCell = (
+                        <NotEligibleCell colSpan={epColSpan} key={`swapped-episode-${id}-${ep}`}>
+                            <CenteredItallic noMargin={true}>Hidden</CenteredItallic>
+                            <CenteredItallic noMargin={true}>
+                                <small>(Swapped)</small>
+                            </CenteredItallic>
+                        </NotEligibleCell>
+                    );
+                    houseguestCells[id].splice(cellIndex, epColSpan, swappedCell);
+                    cellIndex += 1;
+                } else {
+                    cellIndex += epColSpan;
+                }
             }
         }
-        houseguestRows.push(<tr key={`hgrow--${id}--${anotherKey++}`}>{houseguestCells[id]}</tr>);
     });
+
+    let desiredLength = 0;
+    [...evictionOrder].reverse().forEach(([id, week], i) => {
+        const hg = getHouseguestById(gameState, id);
+        if (i === 0) {
+            desiredLength = getRowColSpan(houseguestCells[id]);
+        }
+        if (i > 1) {
+            const currentColumns = getRowColSpan(houseguestCells[id]);
+            const weekText = i === 2 ? "(Finale)" : `(Episode ${week})`;
+            const evictedSpan = desiredLength - currentColumns;
+
+            if (evictedSpan > 0) {
+                const evicted = (
+                    <Evicted
+                        colSpan={evictedSpan}
+                        key={`evicted-week-${weekText}-${i}`}
+                    >
+                        <CenteredItallic noMargin={true}>Evicted</CenteredItallic>
+                        <CenteredItallic noMargin={true}>
+                            <small>{weekText}</small>
+                        </CenteredItallic>
+                    </Evicted>
+                );
+
+                if (!hg?.isJury) {
+                    houseguestCells[id].push(evicted);
+                } else {
+                    // Insert right before the final jury vote cell
+                    houseguestCells[id].splice(-1, 0, evicted);
+                }
+            }
+        }
+        houseguestRows.push(
+            <tr key={`hgrowevict--${id}--${anotherKey++}`}>
+                {houseguestCells[id]}
+            </tr>
+        );
+    });
+
     // hey if it works it works
     const blackRow = (
         <BlackRow>
@@ -240,10 +321,26 @@ function generateEvictedRow(
         log.soleVoter !== undefined ? "evict" : (log.votingTo && log.votingTo.toLowerCase()) || "evict";
 
     const colspan = 1 + pseudoCount;
+
+    if (log.customEvicted.length === 0 && log.evicted.length === 0) {
+        const noNomsPreVeto = log.nominationsPreVeto.length === 0 && log.strikethroughNominees.length === 0;
+        const noVetoWinner = !log.vetoWinner;
+
+        // If Pre-Veto already spanned all 4 rows, do nothing
+        if (noNomsPreVeto && noVetoWinner) return;
+
+        // Otherwise, fill Rows 3 & 4 with "(none)" so columns stay aligned
+        cells.push(
+            <White key={`evicted${week}--${anotherKey++}`} rowSpan={2} colSpan={colspan}>
+                <CenteredItallic noMargin={true}>(none)</CenteredItallic>
+            </White>
+        );
+        return;
+    }
     // for stuff like safety chain
     if (log.customEvicted.length > 0) {
         const names = log.customEvicted.map((hg) => [
-            <b key={`ev-name-${anotherKey++}`}>{getHouseguestById(gameState, hg).name}</b>,
+            <b key={`ev-name-${anotherKey++}`}>{getHouseguestById(gameState, hg).preferredName(gameState, true)}</b>,
             <br key={`ev-name-${anotherKey++}`} />,
         ]);
 
@@ -265,16 +362,15 @@ function generateEvictedRow(
         const voteTextLine1 =
             log.soleVoter !== undefined
                 ? `${log.soleVoter}'s choice`
-                : `${
-                      log.votingTo === "Save"
-                          ? Object.values(log.votes).filter((vote) => vote.id === evicted).length
-                          : log.votesInMajority
-                  } of ${log.outOf} votes`;
+                : `${log.votingTo === "Save"
+                    ? Object.values(log.votes).filter((vote) => vote.id === evicted).length
+                    : log.votesInMajority
+                } of ${log.outOf} votes`;
 
         const content = (
             <Evicted key={`evicted${i}--${anotherKey++}`} rowSpan={rowSpan} colSpan={colspan}>
                 <Centered noMargin={true}>
-                    <b>{getHouseguestById(gameState, evicted).name}</b>
+                    <b>{getHouseguestById(gameState, evicted).preferredName(gameState, true)}</b>
                     <br />
                     <small>
                         {voteTextLine1} <br />
@@ -304,7 +400,21 @@ function generateVetoRow(
         );
         return;
     }
-    if (log.vetoWinner === undefined) return;
+
+    const noNomsPreVeto = log.nominationsPreVeto.length === 0 && log.strikethroughNominees.length === 0;
+    const noVetoWinner = log.vetoWinner.length === 0;
+
+    // Pre-Veto already merged into this cell via rowSpan={2} or {4}
+    if (noNomsPreVeto && noVetoWinner) return;
+
+    if (noVetoWinner) {
+        cells.push(
+            <White key={`veto--${week}-${anotherKey++}`} colSpan={colspan}>
+                <CenteredItallic noMargin={true}>(none)</CenteredItallic>
+            </White>
+        );
+        return;
+    }
 
     cells.push(
         <White key={`veto--${week}-${anotherKey++}`} colSpan={colspan}>
@@ -316,8 +426,8 @@ function generateVetoRow(
 }
 
 // javascript is my passion
-function interleave<T>(arr: T[], thing: (key: number) => T, key: number): T[] {
-    return ([] as T[]).concat(...arr.map((n: T) => [n, thing(key++)])).slice(0, -1);
+function interleave<T>(arr: T[], thing: (key: number) => T, key = 0): T[] {
+    return arr.flatMap((n) => [n, thing(key++)]).slice(0, -1);
 }
 
 function generatePreVetoRow(
@@ -339,38 +449,44 @@ function generatePreVetoRow(
         );
         return;
     }
-    const noNomsPreVeto = log.nominationsPreVeto.length === 0;
-    const noVetoWinner = log.vetoWinner === undefined;
+    const noNomsPreVeto = log.nominationsPreVeto.length === 0 && log.strikethroughNominees.length === 0;
+    const noVetoWinner = log.vetoWinner.length === 0;
+    const hasEviction = log.customEvicted.length > 0 || log.evicted.length > 0;
+
     const colspan = 1 + pseudoCount;
 
-    if (noNomsPreVeto && noVetoWinner) {
+    if (noNomsPreVeto) {
+        let rowSpan = 1;
+        if (noVetoWinner && !hasEviction) {
+            rowSpan = 4; // Covers Pre-Veto, Veto, Evicted, and Winner rows
+        } else if (noVetoWinner) {
+            rowSpan = 2; // Covers Pre-Veto and Veto rows (Evicted row still renders!)
+        }
+
         cells.push(
-            <White key={`preveto--${week}-${anotherKey++}`} rowSpan={3} colSpan={colspan}>
+            <White key={`preveto--${week}-${anotherKey++}`} rowSpan={rowSpan} colSpan={colspan}>
                 <CenteredItallic noMargin={true}>(none)</CenteredItallic>
             </White>
         );
         return;
     }
-    if (noNomsPreVeto || noVetoWinner) {
-        cells.push(
-            <White key={`preveto--${week}-${anotherKey++}`} rowSpan={2} colSpan={colspan}>
-                <CenteredItallic noMargin={true}>(none)</CenteredItallic>
-            </White>
-        );
-        return;
-    }
+
     cells.push(
         <White key={`preveto--${week}-${anotherKey++}`} colSpan={colspan}>
             <Centered noMargin={true}>
                 {interleave(
                     [
-                        ...log.nominationsPreVeto.map(id => getHouseguestById(gameState, id).preferredName()),
-                        ...log.strikethroughNominees.map((txt) => <del>{txt}</del>),
+                        ...log.nominationsPreVeto.map((id) =>
+                            getHouseguestById(gameState, id).preferredName(gameState, true)
+                        ),
+                        ...(log.strikethroughNominees || []).map((txt, idx) => (
+                            <del key={`strike-${week}-${idx}`}>{txt}</del>
+                        )),
                     ] as any,
                     (key) => (
-                        <br key={`preveto--br--${week}-${key++}`} />
+                        <br key={`preveto--br--${week}-${key}`} />
                     ),
-                    anotherKey
+                    0
                 )}
             </Centered>
         </White>
@@ -398,9 +514,8 @@ function generateTopRow(
     }
     cells.push(
         <GrayCell key={`toprow--${week}`} colSpan={colspan}>
-            <CenteredBold noMargin={true}>{`Episode ${week}${
-                log.weekEmoji ? ` ${log.weekEmoji}` : ""
-            }`}</CenteredBold>
+            <CenteredBold noMargin={true}>{`Episode ${week}${log.weekEmoji ? ` ${log.weekEmoji}` : ""
+                }`}</CenteredBold>
         </GrayCell>
     );
 }

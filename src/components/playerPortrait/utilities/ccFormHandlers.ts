@@ -69,7 +69,7 @@ export function useFormHandlers({
             const oldValue = parseInt(e.currentTarget.dataset.currentValue || "0", 10);
             const difference = newValue - oldValue;
 
-            if (totalStats + difference > 30) {
+            if (difference > 0 && totalStats + difference > 30) {
                 const remainingBudget = 30 - totalStats; 
                 const cappedValue = oldValue + remainingBudget;            
                 if (remainingBudget > 0) handleStatChange?.(id, index, key, cappedValue);

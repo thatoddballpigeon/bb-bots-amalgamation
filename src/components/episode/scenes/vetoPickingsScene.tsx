@@ -5,7 +5,6 @@ import {
     randomPlayer,
     excludeHouseguests,
     nonEvictedHouseguestsSplit,
-    hgPreferredName,
 } from "../../../model";
 import { Scene } from "./scene";
 import { Portraits } from "../../playerPortrait/portraits";
@@ -33,6 +32,8 @@ export function generateVetoPickingsScene(
     nominees: Houseguest[],
     options: VetoPickingsSceneOptions
 ): [GameState, Scene, Houseguest[]] {
+        console.time("Pickings")
+
     const newGameState = new MutableGameState(initialGameState);
     const splitIndex = options.splitIndex;
     const nonEvictedHgs = nonEvictedHouseguestsSplit(splitIndex, newGameState).filter(hg => !hg.isHidden);
@@ -50,8 +51,8 @@ export function generateVetoPickingsScene(
     const secondRow = [...firstRow, ...nominees];
 
     // Compress initial player population
-    if (hohPlaysVeto || everyoneWillPlay) HoHs.forEach(hoh => povPlayers.push({ ...hoh }));
-    nominees.forEach(nom => povPlayers.push({ ...nom }));
+    if (hohPlaysVeto || everyoneWillPlay) HoHs.forEach(hoh => povPlayers.push(hoh));
+    nominees.forEach(nom => povPlayers.push(nom));
 
     let content;
     if (everyoneWillPlay) {
@@ -71,22 +72,31 @@ export function generateVetoPickingsScene(
         const hohLabel = isMultiHoH ? "Heads of Household" : "Head of Household";
         const hohText = hohPlaysVeto ? `${hohLabel}, the ` : "";
         const randomCount = maxVetoPlayers - (hohPlaysVeto ? HoHs.length : 0) - nominees.length;
-        
+
         for (let i = 0; povPlayers.length < maxVetoPlayers; i++) {
             const chooser = secondRow[i];
             let picked: Houseguest;
             let chooseText: string;
 
             if (Math.random() < 0.33) {
-                const score = (a: any) => chooser.relationshipWith(newGameState, a) + (isAllied(newGameState, chooser, a) ? 5 : 0);
-                picked = excludeHouseguests(choices, povPlayers).slice().sort((a, b) => score(b) - score(a))[0];
-                
+                const candidates = excludeHouseguests(choices, povPlayers);
+                let bestCandidate = candidates[0];
+                let bestScore = -Infinity;
+                for (const candidate of candidates) {
+                    const s = chooser.relationshipWith(newGameState, candidate) + (isAllied(newGameState, chooser, candidate) ? 5 : 0);
+                    if (s > bestScore) {
+                        bestScore = s;
+                        bestCandidate = candidate;
+                    }
+                }
+
+                picked = bestCandidate;
                 updateRelationship(newGameState, chooser.id, picked.id, 20);
                 updateRelationship(newGameState, picked.id, chooser.id, 20);
-                chooseText = `Houseguest's Choice. I pick ${picked.preferredName()}.`;
+                chooseText = `Houseguest's Choice. I pick ${picked.preferredName(newGameState)}.`;
             } else {
                 picked = randomPlayer(choices, povPlayers);
-                chooseText = `${picked.preferredName()}.`;
+                chooseText = `${picked.preferredName(newGameState)}.`;
             }
 
             pickings.push(
@@ -97,7 +107,7 @@ export function generateVetoPickingsScene(
                     <HouseEventBox imageURL={getEventBackgroundImage("Living Room")} houseguests={[chooser, picked]} text={chooseText} />
                 </>
             );
-            povPlayers.push({ ...picked });
+            povPlayers.push(picked);
         }
         content = (
             <>
@@ -106,22 +116,15 @@ export function generateVetoPickingsScene(
                 <HouseEventBox
                     imageURL={getEventBackgroundImage("Living Room")}
                     location="Living Room"
-                    houseguests={firstRow}
+                    houseguests={[...firstRow, "➡️", ...nominees]}
                     text={`Only ${maxVetoPlayers} people will participate in the Veto competition;
                         the ${hohText}${nominees.length} nominees, and ${randomCount} other players selected by random draw.
                         Will the nominees please join ${isMultiHoH ? "us" : "me"} up here?`}
-                />
-                <Portraits
-                    centered={true}
-                    houseguests={secondRow}
                 />
                 {pickings}
             </>
         );
     }
-
-    const thirdRow: Houseguest[] = povPlayers.slice(firstRow.length);
-    thirdRow.push(...firstRow);
 
     const scene = new Scene({
         title: "Veto Pickings",
@@ -133,5 +136,6 @@ export function generateVetoPickingsScene(
             </div>
         ),
     });
+        console.timeEnd("Pickings")
     return [new GameState(newGameState), scene, povPlayers];
 }

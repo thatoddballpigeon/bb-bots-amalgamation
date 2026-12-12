@@ -1,6 +1,6 @@
 import React from "react";
 import { EpisodeType, Episode } from "./episodes";
-import { excludeHouseguests, GameState, nonEvictedHouseguests } from "../../model";
+import { excludeHouseguests, GameState, getHouseguestById, MutableGameState, nonEvictedHouseguests } from "../../model";
 import { MemoryWall } from "../memoryWall";
 import { NextEpisodeButton } from "../nextEpisodeButton/nextEpisodeButton";
 import { finalEvictionScene } from "./scenes/finalEvictionScene";
@@ -9,29 +9,41 @@ import { HasText } from "../layout/text";
 import { generateCompetitionScene } from "./scenes/competitionScene";
 import { listNames } from "../../utils/listStrings";
 import { generateCompetitionResultsScene } from "./scenes/competitionResultsScene";
+import { juryQuestionsScene } from "./scenes/juryQuestionsScene";
+import { evictHouseguest } from "./utilities/evictHouseguest";
 
 export const BigBrotherFinale: EpisodeType = {
     canPlayWith: (n: number, finalists: number) => n === finalists,
+    name: "Finale",
     eliminates: 2,
+    advancesWeek: true,
     generate: generateBbFinale,
 };
 
 export function generateBbFinale(initialGameState: GameState): Episode {
+    let newGameState = new MutableGameState(initialGameState);
+    for (const c of [...nonEvictedHouseguests(newGameState)]) {
+        if ((c.secretTwin.isTwin || c.secretTwin.isPrimaryTwin) && c.isHidden && !c.secretTwin.twinEntryCancelled) {
+            c.secretTwin.twinEntryCancelled = true;
+            newGameState = evictHouseguest(newGameState, c.id);
+        }
+    }
+
     const title = "Finale";
-    const competitors = nonEvictedHouseguests(initialGameState);
+    const competitors = nonEvictedHouseguests(newGameState);
     const scenes = [];
     const content = (
         <HasText>
-            <MemoryWall splits={[{ houseguests: initialGameState.houseguests }]} /> <br />
+            <MemoryWall showInfo={true} splits={[{ houseguests: newGameState.houseguests }]} relationships={newGameState.relationships} /> <br />
             <NextEpisodeButton />
         </HasText>
     );
 
-    let currentGameState;
     let finalePart1Scene, finalePart2Scene, finalePart3Scene;
+    let resultsPart1Scene, resultsPart2Scene, resultsPart3Scene;
     let winner1, winner2, finalHoH;
 
-    [currentGameState, finalePart1Scene, winner1] = generateCompetitionScene(initialGameState, {
+    [newGameState, finalePart1Scene, winner1] = generateCompetitionScene(newGameState, {
         customTitle: "Final HoH Comp 1",
         customText: `The final ${competitors.length} houseguests compete in the endurance competition.`,
         compType: "HoH",
@@ -40,9 +52,8 @@ export function generateBbFinale(initialGameState: GameState): Episode {
         isFinale: true
     });
     scenes.push(finalePart1Scene);
-    let resultsPart1Scene;
-    [currentGameState, resultsPart1Scene] = generateCompetitionResultsScene(
-        currentGameState,
+    [newGameState, resultsPart1Scene] = generateCompetitionResultsScene(
+        newGameState,
         winner1,
         {
             compType: "HoH",
@@ -51,7 +62,7 @@ export function generateBbFinale(initialGameState: GameState): Episode {
     );
     scenes.push(resultsPart1Scene);
 
-    [currentGameState, finalePart2Scene, winner2] = generateCompetitionScene(currentGameState, {
+    [newGameState, finalePart2Scene, winner2] = generateCompetitionScene(newGameState, {
         customTitle: "Final HoH Comp 2",
         customText: `The other ${competitors.length - 1} houseguests compete in the skill competition.`,
         compType: "HoH",
@@ -61,9 +72,8 @@ export function generateBbFinale(initialGameState: GameState): Episode {
         isFinale: true
     });
     scenes.push(finalePart2Scene);
-    let resultsPart2Scene;
-    [currentGameState, resultsPart2Scene] = generateCompetitionResultsScene(
-        currentGameState,
+    [newGameState, resultsPart2Scene] = generateCompetitionResultsScene(
+        newGameState,
         winner2,
         {
             compType: "HoH",
@@ -72,8 +82,8 @@ export function generateBbFinale(initialGameState: GameState): Episode {
     );
     scenes.push(resultsPart2Scene);
 
-    const winners = listNames([...winner1, ...winner2].map((win) => win.preferredName()));
-    [currentGameState, finalePart3Scene, finalHoH] = generateCompetitionScene(currentGameState, {
+    const winners = listNames([...winner1, ...winner2].map((win) => win.preferredName(newGameState)));
+    [newGameState, finalePart3Scene, finalHoH] = generateCompetitionScene(newGameState, {
         customTitle: "Final HoH Comp 3",
         customText: `${winners} compete in the quiz competition.`,
         compType: "HoH",
@@ -82,9 +92,8 @@ export function generateBbFinale(initialGameState: GameState): Episode {
         isFinale: true
     });
     scenes.push(finalePart3Scene);
-    let resultsPart3Scene;
-    [currentGameState, resultsPart3Scene] = generateCompetitionResultsScene(
-        currentGameState,
+    [newGameState, resultsPart3Scene] = generateCompetitionResultsScene(
+        newGameState,
         finalHoH,
         {
             compType: "HoH",
@@ -94,9 +103,14 @@ export function generateBbFinale(initialGameState: GameState): Episode {
     scenes.push(resultsPart3Scene);
 
     let finalEviction;
-    [currentGameState, finalEviction] = finalEvictionScene(currentGameState, finalHoH[0]);
+    [newGameState, finalEviction] = finalEvictionScene(newGameState, finalHoH[0]);
     scenes.push(finalEviction);
-    const [gameState, juryScene] = juryVoteScene(currentGameState);
+
+    let juryQuestions;
+    [newGameState, juryQuestions] = juryQuestionsScene(newGameState);
+    scenes.push(juryQuestions);
+
+    const [gameState, juryScene] = juryVoteScene(newGameState);
     scenes.push(juryScene);
     return new Episode({ gameState, content, title, scenes, type: BigBrotherFinale });
 }

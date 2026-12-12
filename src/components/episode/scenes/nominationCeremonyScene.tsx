@@ -3,10 +3,7 @@ import {
     Houseguest,
     MutableGameState,
     getHouseguestById,
-    excludeHouseguests,
-    hgPreferredName,
     nonEvictedHouseguestsSplit,
-    nonEvictedHouseguests,
 } from "../../../model";
 import { houseEventBox, Scene } from "./scene";
 import { shuffle } from "lodash";
@@ -15,14 +12,13 @@ import { NextEpisodeButton } from "../../nextEpisodeButton/nextEpisodeButton";
 import React from "react";
 import { Centered, CenteredBold } from "../../layout/centered";
 import { HouseEventBox, OverlayBox } from "../../layout/box";
-import { pickNominationTargets, voteTargetScore } from "../../../utils/ai/aiApi";
+import { applyNominationMemory, pickNominationTargets } from "../../../utils/ai/aiApi";
 import { listNames } from "../../../utils/listStrings";
-import { getOrdinalSuffix, sortAlphaNum } from "../../../utils";
+import { getOrdinalSuffix } from "../../../utils";
 import { HorizontalLine } from "../../layout/line";
 import { getEventBackgroundImage } from "../utilities/houseLocations";
-import { generateNominationConfessionalEvents } from "../utilities/confessionalEventFactory";
-import { generateNominationReason } from "../utilities/nominationReasons";
-import { nomCeremonyInformation } from "../utilities/tvRatings";
+import { generateNominationReason } from "../../../utils/ai/generateExcuse";
+import { buildBaseThreatMap } from "../../../utils/ai/aiUtils";
 
 interface NomCeremonyOptions {
     doubleEviction?: boolean;
@@ -40,6 +36,7 @@ export function generateNomCeremonyScene(
     hohWinners: Houseguest[],
     options: NomCeremonyOptions
 ): [GameState, Scene, Houseguest[]] {
+    console.time("Nomination")
     const newGameState = new MutableGameState(initialGameState);
     const splitIndex = options.splitIndex;
     const houseguests = nonEvictedHouseguestsSplit(splitIndex, newGameState);
@@ -52,11 +49,9 @@ export function generateNomCeremonyScene(
 
     const nominations: JSX.Element[] = [];
     const nomReasons: JSX.Element[] = [];
-    
+
     hohWinners = hohWinners.map((hoh) => {
-        const hg = getHouseguestById(newGameState, hoh.id);
-        hg.hoh.isHoH = true;
-        return hg;
+        return getHouseguestById(newGameState, hoh.id);
     });
 
     let nominees: Houseguest[] = [];
@@ -65,49 +60,41 @@ export function generateNomCeremonyScene(
         ...houseguests.filter(hg => hg.isHidden).map(hg => hg.id)
     ]);
     const currentInfo: NominationInformation[] = [];
+    const baseThreatMap = buildBaseThreatMap(splitIndex, newGameState);
     let i = 0;
     for (const hoh of hohWinners) {
-        const scored = pickNominationTargets(splitIndex, newGameState, hoh, excludedIds, maxNomineesPerHoH);
-        scored.map(s => s.contestant.id).forEach(id => excludedIds.add(id));
+        const scored = pickNominationTargets(splitIndex, newGameState, hoh, excludedIds, maxNomineesPerHoH, baseThreatMap);
+        const chosen: Houseguest[] = [];
         for (const score of scored) {
+            excludedIds.add(score.contestant.id);
             const nominee = getHouseguestById(newGameState, score.contestant.id);
             const reason = generateNominationReason(newGameState, hoh, score.contestant, score.reason);
-            nominee.nominatorId = hoh.id;
-            nominee.nominatedBy.push(hoh.id);
+            nominee.nominee.nominatedBy.push({ nominatorId: hoh.id, episodeIndex: newGameState.episode });
             hoh.hoh.nominated.push(nominee);
+            chosen.push(nominee)
             nominations.push(
-                <OverlayBox className="column">
-                    <Centered>{isCoHoH ? `${hoh.preferredName()} has nominated...`
-            : `The ${getOrdinalSuffix(i + 1)} houseguest I have nominated is...`}</Centered>
+                <OverlayBox key={`nom-${i}`} className="column">
+                    <Centered>{isCoHoH ? `${hoh.preferredName(newGameState)} has nominated...`
+                        : `The ${getOrdinalSuffix(i + 1)} houseguest I have nominated is...`}</Centered>
                     <Portrait centered={true} houseguest={nominee} />
                 </OverlayBox>,
             );
             nomReasons.push(
                 <React.Fragment key={`decision-${i}`}>
                     <Portraits centered={true} houseguests={[hoh, nominee]} />
-                    <Centered>{nominee.preferredName()}, {reason.quote}</Centered>
+                    <Centered>{nominee.preferredName(newGameState)}, {reason.quote}</Centered>
                 </React.Fragment>
             );
             i++;
         }
-        const chosen = scored.map(s => s.contestant);
         currentInfo.push({ hoh, nominated: chosen });
         nominees.push(...chosen);
     }
     nominees = isCoHoH ? nominees : shuffle(nominees);
-    nominees.forEach(nom => {
-        nom.isNominated = true;
-        nom.nominations++;
-    });
+    applyNominationMemory(newGameState, nominees);
 
-    let events = generateNominationConfessionalEvents(newGameState, houseguests.filter(hg => !hg.isHidden), currentInfo);
-    let postNomEvents: JSX.Element[] = [];
-    for (const event of events) {
-        const component = houseEventBox(event);
-        if (component) postNomEvents.push(component);
-    }
-    nomCeremonyInformation.push(...currentInfo);
-
+    if (!newGameState.currentInfo.nomInfo) newGameState.currentInfo.nomInfo = [];
+    newGameState.currentInfo.nomInfo.push(...currentInfo);
     newGameState.currentLog.nominationsPreVeto = nominees.map(nom => nom.id);
 
     const scene = new Scene({
@@ -127,16 +114,16 @@ export function generateNomCeremonyScene(
                 <div className="columns is-marginless is-centered">
                     {nominations}
                 </div>
-                <CenteredBold>{`${weI} have nominated you, ${listNames(nominees.map((nom) => hgPreferredName(nom)))} for eviction.`}</CenteredBold>
-                <Centered>{nomReasons}</Centered>
+                <CenteredBold>{`${weI} have nominated you, ${listNames(nominees.map((nom) => nom.preferredName(newGameState)))} for eviction.`}</CenteredBold>
+                {nomReasons}
                 <Portraits centered={true} houseguests={[...hohWinners]} />
                 <CenteredBold>This Nomination Ceremony is adjourned.</CenteredBold>
-                <HorizontalLine />
-                {postNomEvents}
                 <NextEpisodeButton />
             </div>
         ),
     });
+
+    console.timeEnd("Nomination")
 
     return [new GameState(newGameState), scene, nominees];
 }

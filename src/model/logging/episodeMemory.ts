@@ -37,4 +37,27 @@ export class HouseguestMemory {
     public whispers: { [id: number]: Whisper[] } = {};
     public alignmentChecks: AlignmentCheck[] = [];
     public episodeRelDelta: { [id: number]: RelDeltaMap } = {};
+
+    public clone(): HouseguestMemory {
+        const copy = new HouseguestMemory();
+
+        // 1. Flat arrays (shallow-copy array; entries are append-only)
+        copy.allianceTargets = [...this.allianceTargets];
+        copy.alignmentChecks = [...this.alignmentChecks];
+
+        // 2. Map of arrays: { [id: number]: Whisper[] }
+        for (const id in this.whispers) {
+            copy.whispers[id] = [...this.whispers[id]];
+        }
+
+        // 3. Nested maps: { [id: number]: { [targetId: number]: number } }
+        for (const id in this.lobbyingLog) {
+            copy.lobbyingLog[id] = { ...this.lobbyingLog[id] };
+        }
+        for (const id in this.episodeRelDelta) {
+            copy.episodeRelDelta[id] = { ...this.episodeRelDelta[id] };
+        }
+
+        return copy;
+    }
 }

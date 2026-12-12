@@ -1,17 +1,33 @@
 import React from "react";
-import { GameState, getHouseguestById, Houseguest, nonEvictedHouseguests, hgPreferredName } from "../../../model";
+import { GameState, getHouseguestById, Houseguest, nonEvictedHouseguests } from "../../../model";
 import { GrayVote, PoVvote, SaveVote } from "../../../model/logging/voteType";
 import { Centered, CenteredBold } from "../../layout/centered";
 import { Portraits } from "../../playerPortrait/portraits";
 import { Scene } from "./scene";
-import { getWorstTarget } from "../../../utils/ai/aiApi";
+import { voteTargetScore } from "../../../utils/ai/aiApi";
 import { listNames } from "../../../utils/listStrings";
 import { generateCompetitionResultsScene } from "./competitionResultsScene";
 import { generateEvictionScene } from "./evictionScene";
-import { HorizontalLine } from "../../layout/line";
 import { generateCompetitionScene } from "./competitionScene";
 import { NextEpisodeButton } from "../../nextEpisodeButton/nextEpisodeButton";
-import { generateTwinTwist } from "../bigBrotherEpisode";
+
+function safetyChainPick(gameState: GameState, chooser: Houseguest, remaining: Houseguest[]) {
+    const picker = getHouseguestById(gameState, chooser.id);
+    const secretTwin = picker.secretTwin;
+    if (secretTwin.isTwin && secretTwin.twinPartner != null) {
+        const twinPartner = getHouseguestById(gameState, secretTwin.twinPartner);
+        if (remaining.includes(twinPartner)) return twinPartner.id;
+    }
+
+    let bestId: number | null = null, best: number = Infinity;
+    remaining.forEach(hg => {
+        if (hg.id === chooser.id) return;
+        const s = voteTargetScore(null, gameState, chooser, hg, 'nomination');
+        if (s < best) { best = s; bestId = hg.id; }
+    });
+
+    return bestId;
+}
 
 export function generateSafetyChainScene(initialGameState: GameState): [GameState, Scene[]] {
     const chainOrder: Houseguest[] = [];
@@ -33,31 +49,30 @@ export function generateSafetyChainScene(initialGameState: GameState): [GameStat
     [newGameState, HoHscene2, hohArray] = generateCompetitionResultsScene(initialGameState, finishedHoH, {
         customTitle: "1st Safety Results",
         compType: "HoH",
-        doubleEviction: true,
         bottomText: " has won the safety competition!",
     });
     scenes.push(HoHscene1, HoHscene2);
 
     const chainStarter: Houseguest = hohArray[0];
-    const options: Houseguest[] = nonEvictedHouseguests(newGameState).filter(
-        (hg) => hg.id !== chainStarter.id
-    );
+    let options: Houseguest[] = nonEvictedHouseguests(newGameState).filter((hg) => !hg.isHidden && hg.id !== chainStarter.id);
     chainOrder.push(chainStarter);
-    const safeSpots = newGameState.nonEvictedHouseguests.size - 3;
+    const safeSpots = options.length - 3;
     let currentChooser: Houseguest = chainStarter;
     const sceneContent: JSX.Element[] = [];
     let first = true;
     while (chainOrder.length < safeSpots) {
-        const newSafeIndex = options.indexOf(getWorstTarget(currentChooser, options));
-        chainOrder.push(options[newSafeIndex]);
+        const bestId = safetyChainPick(newGameState, currentChooser, options);
+        if (bestId === null) break;
+        const bestPick = getHouseguestById(newGameState, bestId);
+        chainOrder.push(bestPick);
         newGameState.currentLog.votes[currentChooser.id] = first
-            ? new PoVvote(options[newSafeIndex].id)
-            : new SaveVote(options[newSafeIndex].id);
+            ? new PoVvote(bestId)
+            : new SaveVote(bestId);
         first = false;
-        options.splice(newSafeIndex, 1);
+        options = options.filter(opt => opt.id !== bestId);
         sceneContent.push(
             <Centered key={`safetychain-${newGameState.episode}-${chainOrder.length}`}>
-                {hgPreferredName(currentChooser)} has chosen {hgPreferredName(chainOrder[chainOrder.length - 1])}!
+                {currentChooser.preferredName(newGameState)} has chosen {chainOrder[chainOrder.length - 1].preferredName(newGameState)}!
             </Centered>,
             <Portraits
                 houseguests={[currentChooser, chainOrder[chainOrder.length - 1]]}
@@ -76,7 +91,7 @@ export function generateSafetyChainScene(initialGameState: GameState): [GameStat
         <>
             <Centered>...</Centered>
             <CenteredBold key={`safetychain-final-${newGameState.episode}-${chainOrder.length}`}>
-                {listNames(leftOut.map((h) => hgPreferredName(h)))} will compete in a second safety competition.
+                {listNames(leftOut.map((h) => h.preferredName(newGameState)))} will compete in a second safety competition.
             </CenteredBold>
             <Portraits
                 houseguests={leftOut}
@@ -113,14 +128,13 @@ export function generateSafetyChainScene(initialGameState: GameState): [GameStat
     [newGameState, safetyComp2Scene2, safeHg] = generateCompetitionResultsScene(newGameState, finishedHoH, {
         customTitle: "2nd Safety Results",
         compType: "HoH",
-        doubleEviction: true,
         bottomText: " has won the safety competition!",
     });
     scenes.push(safetyComp2Scene1, safetyComp2Scene2);
 
     newGameState.incrementLogIndex();
     const noms = leftOut.filter((hg) => hg.id !== safeHg[0].id).map((hg) => getHouseguestById(newGameState, hg.id));
-
+    
     let evictionScene;
     noms.forEach((nom) => nom.nominations++);
     [newGameState, evictionScene] = generateEvictionScene(newGameState, [], noms, {
@@ -133,8 +147,5 @@ export function generateSafetyChainScene(initialGameState: GameState): [GameStat
         },
     });
     scenes.push(evictionScene);
-
-    let twinTwistScene = generateTwinTwist(initialGameState);
-    if (twinTwistScene) scenes.push(twinTwistScene);
     return [newGameState, scenes];
 }

@@ -1,8 +1,7 @@
 import { GameState, MutableGameState, nonEvictedHouseguests } from "../../model/gameState";
 import { Episode } from "../../model";
 import { EpisodeType, Split } from "./episodes";
-import { firstImpressions } from "../../utils";
-import { EpisodeLog } from "../../model/logging/episodeLog";
+import { decayAllRelationships, swapSecretTwins } from "../../utils";
 import { refreshHgStats } from "./utilities/evictHouseguest";
 import { cast$ } from "../../subjects/subjects";
 import { applyPopularityDecay } from "../../utils/popularity";
@@ -12,43 +11,45 @@ export function nextEpisode(oldState: GameState, episodeType: EpisodeType): Epis
     let newState = new MutableGameState(oldState);
 
     if (oldState.episode === 0) {
-        firstImpressions(newState);
         if (cast$.value.options?.currentTribes) {
             const tribes = cast$.value.options.currentTribes;
             newState.houseguests.forEach((hg) => {
                 hg.tribe = tribes[hg.id];
             });
         }
+    } else {
+        newState.relationships = decayAllRelationships(newState.relationships, newState.houseguests.length);
+        if (episodeType.advancesWeek) newState.week++;
+        if (newState.week % 2 === 0) swapSecretTwins(newState);
     }
-    !episodeType.pseudo && newState.episode++;
-    !episodeType.pseudo && newState.resetLogIndex();
-    if (oldState.remainingPlayers > oldState.finalFinalistsSize() && !episodeType.pseudo) {
-        newState.log[newState.episode] = [new EpisodeLog()];
+    if (!episodeType.pseudo) {
+        newState.episode++;
+        newState.resetLogIndex();
+        if (episodeType.name !== "Game Over") newState.currentLog.weekEmoji = episodeType.emoji || "";
+        newState.currentInfo.episodeTypes.push(episodeType);
+        const activeHouseguests = nonEvictedHouseguests(newState);
+        for (let i = 0; i < activeHouseguests.length; i++) {
+            const hg = activeHouseguests[i];
+            hg.previousPopularity = hg.housePopularity;
+            applyPopularityDecay(hg);
+        }
     }
-    !episodeType.pseudo && (newState.currentLog.weekEmoji = episodeType.emoji || "");
-    
+
     const split: Split[] = episodeType.splitFunction ? episodeType.splitFunction(newState) : [];
     newState.split = split;
-    
+
     refreshHgStats(newState, split, true);
-    const activeHouseguests = nonEvictedHouseguests(newState);
-    for (let i = 0; i < activeHouseguests.length; i++) {
-        const hg = activeHouseguests[i];
-        hg.previousPopularity = hg.housePopularity;
-        applyPopularityDecay(hg);
-    }
-    
+
     const finalState = new GameState(newState);
 
     if (!episodeType.canPlayWith(finalState.remainingPlayers, finalState.finalFinalistsSize()))
         throw new Error(
             `Episode type ${episodeType.name} not playable with ${finalState.remainingPlayers} players`
         );
-        
-    console.time("💥episodeType.generate");
-    const result = episodeType.generate(finalState);
-    console.timeEnd("💥episodeType.generate");
-    
+
+    const result: Episode = episodeType.generate(finalState);
+
     console.timeEnd("⏱️totalNextEpisode");
     return result;
 }
+

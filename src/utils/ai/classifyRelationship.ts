@@ -1,4 +1,5 @@
 import { GameState, Houseguest } from "../../model";
+import { Relationships } from "../relationshipMap";
 
 export enum RelationshipType {
     Friend = "FRIEND",
@@ -6,46 +7,24 @@ export enum RelationshipType {
     Pawn = "PAWN",
     Enemy = "ENEMY",
 }
-export enum TwoWayRelationshipType {
-    Friend = "FRIEND",
-    PawnQueen = "PAWN/QUEEN",
-    Enemy = "ENEMY",
-}
 
 export const RelationshipTypeToSymbol = { FRIEND: "♥", ENEMY: "💔", PAWN: "PAWN", QUEEN: "QUEEN" };
 
-export function classifyRelationshipHgs(gameState: GameState, hero: Houseguest, villain: Houseguest) {
-    return classifyRelationship(hero.housePopularity, villain.housePopularity, hero.relationshipWith(gameState, villain));
-}
-
 export function classifyRelationship(
-    heroPopularity: number,
-    villainPopularity: number,
-    relationship: number
-): RelationshipType {
-    const benefitsHero = relationship > heroPopularity;
-    const benefitsVillain = relationship > villainPopularity;
-    if (benefitsHero && benefitsVillain) {
-        return RelationshipType.Friend;
-    } else if (benefitsHero && !benefitsVillain) {
-        return RelationshipType.Pawn;
-    } else if (!benefitsHero && benefitsVillain) {
+    relationship: Relationships
+): RelationshipType | null {
+    if (relationship?.role === "pawn") {
         return RelationshipType.Queen;
+    } else if (relationship?.role === "queen") {
+        return RelationshipType.Pawn;
     }
-    return RelationshipType.Enemy;
-}
 
-export function classifyTwoWayRelationship(
-    heroPopularity: number,
-    villainPopularity: number,
-    relationship: number
-): TwoWayRelationshipType {
-    const benefitsHero = relationship > heroPopularity;
-    const benefitsVillain = relationship > villainPopularity;
-    if (benefitsHero && benefitsVillain) {
-        return TwoWayRelationshipType.Friend;
-    } else if (!benefitsHero && !benefitsVillain) {
-        return TwoWayRelationshipType.Enemy;
+    const strength = relationship?.strength ?? 0;
+    if (strength >= 30) {
+        return RelationshipType.Friend;
+    } else if (strength <= -30) {
+        return RelationshipType.Enemy;
     }
-    return TwoWayRelationshipType.PawnQueen;
+
+    return null;
 }

@@ -1,3 +1,6 @@
+import { EvictionInformation } from "../../components/episode/scenes/evictionScene";
+import { NominationInformation } from "../../components/episode/scenes/nominationCeremonyScene";
+import { VetoCeremonyInformation } from "../../components/episode/scenes/vetoCeremonyScene";
 import { TVRatings } from "../../components/episode/utilities/tvRatings";
 import { VoteType } from "./voteType";
 
@@ -18,7 +21,18 @@ export class EpisodeLog {
     public vetoEmoji?: string;
     public weekEmoji?: string;
     public strikethroughNominees: string[] = [];
-    public tvRatings: TVRatings | null = null;
+    
+    public clone(): EpisodeLog {
+        const copy = new EpisodeLog();
+        Object.assign(copy, this);
+        copy.nominationsPreVeto = [...this.nominationsPreVeto];
+        copy.vetoWinner = [...this.vetoWinner];
+        copy.evicted = [...this.evicted];
+        copy.customEvicted = [...this.customEvicted];
+        copy.votes = { ...this.votes };
+        copy.strikethroughNominees = [...this.strikethroughNominees];
+        return copy;
+    }
 }
 
 export function hasLogBeenModified(log: EpisodeLog): boolean {

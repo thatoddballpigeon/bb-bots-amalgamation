@@ -52,7 +52,6 @@ export class ViewBarTag extends React.Component<ViewBarTagProps, { selected: boo
                 style={style}
                 onClick={() => {
                     !this.props.disabled && setDisplayMode(this.props.mode);
-                    !this.props.disabled && this.setState({ selected: true });
                 }}
             >
                 {styleText(this.props.text, this.state.selected)}
