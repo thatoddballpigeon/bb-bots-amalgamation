@@ -1,10 +1,6 @@
 import React from "react";
 import { shuffle } from "lodash";
-import { compactPawnEvent } from "../../components/episode/scenes/scene";
 import { GameState, getHouseguestById, Houseguest, nonEvictedHouseguestsSplit } from "../../model";
-import { pickRandom } from "../utilities";
-import { listNames } from "../listStrings";
-import { HorizontalLine } from "../../components/layout/line";
 
 export type QueenStyle = "cutthroat" | "charm";
 
@@ -166,36 +162,6 @@ export function generatePawnQueenEvents(
                 queenToPawn.role = "none";
                 pawnToQueen.strength = Math.max(-100, priorStrength - 45);
                 activePawnCounts.set(queen.id, Math.max(0, queensTotalPawns - 1));
-
-                const qName = queen.preferredName(gameState);
-                const pName = pawn.preferredName(gameState);
-                const pObj = pawn.pronoun("them");
-                const pSubj = pawn.pronoun("they");
-                const style = getQueenStyle(queen, priorStrength);
-
-                const betrayalText =
-                    style === "charm"
-                        ? pickRandom([
-                            `${pName} realized ${qName}'s warmth was all an act and walked away!`,
-                            `The spell broke—${pName} realized ${qName} was only stringing ${pObj} along for a vote!`,
-                            `${pName} saw past ${qName}'s charm and refused to be a blind follower anymore!`,
-                        ])
-                        : pickRandom([
-                            `${pName} realized ${qName} was only using ${pObj} as a pawn and cut ties!`,
-                            `${pName} finally woke up to ${qName}'s manipulation and broke free!`,
-                            `${pName} realized ${pSubj} was just a disposable shield for ${qName} and cut ${qName} off!`,
-                        ]);
-
-                events.push(
-                    compactPawnEvent({
-                        gameState,
-                        key: `cut-${pawn.id}-${queen.id}`,
-                        type: "sabotage",
-                        queen,
-                        pawns: [pawn],
-                        text: betrayalText,
-                    })
-                );
             }
         }
 
@@ -234,47 +200,7 @@ export function generatePawnQueenEvents(
                 }
             }
         }
-
-        // 3. Generate a single compact row per Queen with randomized style-matched text
-        for (const [queen, { style, pawns }] of newRecruitsByQueen.entries()) {
-            const qName = queen.preferredName(gameState);
-            const qPoss = queen.pronoun("their");
-            const pawnNames = listNames(pawns.map((p) => p.preferredName(gameState)));
-            const isSingle = pawns.length === 1;
-
-            const recruitText =
-                style === "charm"
-                    ? pickRandom([
-                        `${qName} charmed ${pawnNames} into becoming ${isSingle ? "a devoted follower" : "devoted followers"}.`,
-                        `${pawnNames} ${isSingle ? "is" : "are"} completely captivated by ${qName} and hanging on ${qPoss} every word.`,
-                        `${qName} won over ${pawnNames}, turning ${pawnNames} into ${isSingle ? "a fiercely loyal ally" : "fiercely loyal allies"}.`,
-                    ])
-                    : pickRandom([
-                        `${qName} has ${pawnNames} wrapped around ${qPoss} finger as ${isSingle ? "a loyal pawn" : "loyal pawns"}.`,
-                        `${qName} subtly pulled ${pawnNames} onto ${qPoss} chessboard as ${isSingle ? "an unwitting pawn" : "unwitting pawns"}.`,
-                        `${qName} is quietly pulling the strings behind ${pawnNames}'s game.`,
-                    ]);
-
-            events.push(
-                compactPawnEvent({
-                    gameState,
-                    key: `recruit-${queen.id}`,
-                    type: "strategy",
-                    queen,
-                    pawns,
-                    text: recruitText,
-                })
-            );
-        }
     }
 
-    if (events.length === 0) return <></>;
-    return (
-        <div>
-            <HorizontalLine />
-            <div style={{ display: "flex", flexDirection: "column", gap: "6px", margin: "8px 0" }}>
-                {events}
-            </div>
-        </div>
-    );
+    return <></>;
 }
